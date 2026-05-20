@@ -133,6 +133,27 @@ impl CommandOutput for CliCommandOutput {
     }
 }
 
+fn cli_input_prompt(is_continuation: bool) -> String {
+    if is_continuation {
+        format!("{} ", style("..").dim())
+    } else {
+        format!(
+            "{} {} ",
+            style("You").cyan().bold(),
+            style("❯").cyan().bold()
+        )
+    }
+}
+
+fn print_agent_turn_header() {
+    println!();
+    println!(
+        "{} {}",
+        style("╭─").dim(),
+        style("Rusty-Claw").cyan().bold()
+    );
+}
+
 pub async fn run_headless_command(
     session_manager: Arc<SessionManager>,
     output: Arc<dyn AgentOutput>,
@@ -255,11 +276,7 @@ pub async fn run_cli_repl(
     let mut ctrl_c_count = 0;
     let mut current_input = String::new();
     loop {
-        let prompt = if current_input.is_empty() {
-            format!("{} ", style("❯").cyan().bold())
-        } else {
-            format!("{} ", style("..").dim())
-        };
+        let prompt = cli_input_prompt(!current_input.is_empty());
 
         let readline = rl.readline(&prompt);
         let line = match readline {
@@ -435,6 +452,7 @@ async fn run_cli_agent_step(
     };
 
     let mut agent_guard = agent.lock().await;
+    print_agent_turn_header();
     let _ = output.on_waiting("Processing...").await;
 
     match agent_guard.step(line).await {
