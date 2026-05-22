@@ -70,11 +70,14 @@ impl CommandOutput for TelegramCommandOutput {
                 ━━━━━━━━━━━━━━━━━━━━━\n\
                 *LLM*: {} / {}\n\
                 *Context*: {} / {} tokens\n\
+                *Energy*: {} / {} points\n\
                 `[{}]` {}%\n\n",
                 Self::escape(&data.provider),
                 Self::escape(&data.model),
                 data.tokens,
                 data.max_tokens,
+                data.energy_points,
+                data.energy_budget,
                 bar,
                 usage_pc
             );

@@ -264,6 +264,7 @@ pub struct AgentLoop {
     autopilot_work_dir: Option<PathBuf>,
     extensions: Vec<Arc<dyn extensions::ExecutionExtension>>,
     initial_energy_budget: usize,
+    last_energy_points: usize,
     session_deadline: Option<Instant>,
     trace_bus: Arc<crate::trace::TraceBus>,
     trace_seed: Option<TraceSeed>,
@@ -306,6 +307,7 @@ impl AgentLoop {
             autopilot_work_dir: None,
             extensions: Vec::new(),
             initial_energy_budget: Self::INITIAL_ENERGY,
+            last_energy_points: Self::INITIAL_ENERGY,
             session_deadline: None,
             trace_bus: shared_bus(),
             trace_seed: None,
@@ -322,6 +324,7 @@ impl AgentLoop {
 
     pub fn set_initial_energy_budget(&mut self, energy_budget: usize) {
         self.initial_energy_budget = energy_budget.max(1);
+        self.last_energy_points = self.initial_energy_budget;
     }
 
     pub fn set_session_timeout(&mut self, timeout: Duration) {
@@ -603,13 +606,15 @@ impl AgentLoop {
         )
     }
 
-    pub fn get_status(&self) -> (String, String, usize, usize) {
+    pub fn get_status(&self) -> (String, String, usize, usize, usize, usize) {
         let (total_tokens, max_tokens, _, _, _) = self.context.get_context_status();
         (
             self.llm.provider_name().to_string(),
             self.llm.model_name().to_string(),
             total_tokens,
             max_tokens,
+            self.last_energy_points,
+            self.initial_energy_budget,
         )
     }
 
@@ -820,6 +825,7 @@ impl AgentLoop {
             iterations: 0,
             energy_points: self.initial_energy_budget,
         };
+        self.last_energy_points = task_state.energy_points;
 
         let mut compaction_checked = false;
         let mut consecutive_empty_responses = 0;

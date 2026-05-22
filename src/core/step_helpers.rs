@@ -621,6 +621,7 @@ impl AgentLoop {
 
         task_state.iterations += 1;
         task_state.energy_points = task_state.energy_points.saturating_sub(1);
+        self.last_energy_points = task_state.energy_points;
 
         if task_state.energy_points == 0 {
             if self.is_autopilot {
@@ -650,7 +651,8 @@ impl AgentLoop {
                         }
                     }
 
-                    task_state.energy_points = Self::INITIAL_ENERGY;
+                    task_state.energy_points = self.initial_energy_budget;
+                    self.last_energy_points = task_state.energy_points;
                     self.autopilot_todos_completed_count = current_completed;
                     return None; // Continue loop
                 }

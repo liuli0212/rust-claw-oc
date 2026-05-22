@@ -229,8 +229,13 @@ impl CommandOutput for DiscordCommandOutput {
         tokio::spawn(async move {
             let mut status_msg = "📊 **Bot Status**\n".to_string();
             status_msg.push_str(&format!(
-                "*Provider*: {}\n*Model*: {}\n*Context*: {}/{} tokens\n",
-                data.provider, data.model, data.tokens, data.max_tokens
+                "*Provider*: {}\n*Model*: {}\n*Context*: {}/{} tokens\n*Energy*: {}/{} points\n",
+                data.provider,
+                data.model,
+                data.tokens,
+                data.max_tokens,
+                data.energy_points,
+                data.energy_budget
             ));
 
             if let Some(state) = data.active_plan {

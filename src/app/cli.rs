@@ -35,6 +35,12 @@ impl CommandOutput for CliCommandOutput {
             data.max_tokens,
             percentage
         );
+        println!(
+            "  {} Energy: {}/{} points",
+            style("⚡").yellow(),
+            data.energy_points,
+            data.energy_budget
+        );
         if let Some(state) = data.active_plan {
             println!(
                 "  {} Active Task: {}",

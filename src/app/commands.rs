@@ -50,6 +50,8 @@ pub struct StatusData {
     pub model: String,
     pub tokens: usize,
     pub max_tokens: usize,
+    pub energy_points: usize,
+    pub energy_budget: usize,
     pub active_plan: Option<TaskStateSnapshot>,
 }
 
@@ -115,7 +117,8 @@ impl CommandExecutor {
                     .get_or_create_session(session_id, reply_to, agent_output)
                     .await?;
                 let agent_guard = agent.lock().await;
-                let (provider, model, tokens, max_tokens) = agent_guard.get_status();
+                let (provider, model, tokens, max_tokens, energy_points, energy_budget) =
+                    agent_guard.get_status();
 
                 let ts = TaskStateStore::new(session_id);
                 let active_plan = if ts.has_active_plan() {
@@ -129,6 +132,8 @@ impl CommandExecutor {
                     model,
                     tokens,
                     max_tokens,
+                    energy_points,
+                    energy_budget,
                     active_plan,
                 });
                 Ok(())
