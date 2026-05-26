@@ -11,6 +11,10 @@ use crate::core::{ExecutionGuardSignal, ExecutionGuardState};
 use crate::tools::{Tool, ToolContext};
 use crate::trace::TraceContext;
 
+pub(crate) const DEFAULT_TOOL_TIMEOUT_SEC: u64 = 120;
+pub(crate) const DEFAULT_CODE_MODE_NESTED_TOOL_TIMEOUT_SEC: u64 = 85;
+pub(crate) const MAX_REQUESTED_BASH_TIMEOUT_SEC: u64 = 30 * 60;
+
 pub(crate) fn is_code_mode_nested_tool(tool_name: &str) -> bool {
     !matches!(
         tool_name,
@@ -22,6 +26,25 @@ pub(crate) fn is_code_mode_nested_tool(tool_name: &str) -> bool {
             | "manage_schedule"
             | "send_telegram_message"
     )
+}
+
+pub(crate) fn effective_tool_timeout(
+    tool_name: &str,
+    args: &Value,
+    default_timeout: Duration,
+    hard_cap: Duration,
+) -> Duration {
+    let default_timeout = default_timeout.min(hard_cap);
+    if tool_name != "execute_bash" {
+        return default_timeout;
+    }
+
+    args.get("timeout")
+        .and_then(Value::as_u64)
+        .filter(|seconds| *seconds > 0)
+        .map(Duration::from_secs)
+        .map(|timeout| timeout.min(hard_cap))
+        .unwrap_or(default_timeout)
 }
 
 #[derive(Debug)]
@@ -332,5 +355,59 @@ impl UnifiedToolExecutor {
             let remaining = deadline.saturating_duration_since(Instant::now());
             remaining.as_secs().max(1)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn effective_tool_timeout_honors_execute_bash_timeout_argument() {
+        let timeout = effective_tool_timeout(
+            "execute_bash",
+            &json!({ "timeout": 600 }),
+            Duration::from_secs(DEFAULT_TOOL_TIMEOUT_SEC),
+            Duration::from_secs(MAX_REQUESTED_BASH_TIMEOUT_SEC),
+        );
+
+        assert_eq!(timeout, Duration::from_secs(600));
+    }
+
+    #[test]
+    fn effective_tool_timeout_caps_execute_bash_timeout_argument() {
+        let timeout = effective_tool_timeout(
+            "execute_bash",
+            &json!({ "timeout": MAX_REQUESTED_BASH_TIMEOUT_SEC + 1 }),
+            Duration::from_secs(DEFAULT_TOOL_TIMEOUT_SEC),
+            Duration::from_secs(MAX_REQUESTED_BASH_TIMEOUT_SEC),
+        );
+
+        assert_eq!(timeout, Duration::from_secs(MAX_REQUESTED_BASH_TIMEOUT_SEC));
+    }
+
+    #[test]
+    fn effective_tool_timeout_ignores_timeout_for_non_bash_tools() {
+        let timeout = effective_tool_timeout(
+            "read_file",
+            &json!({ "timeout": 600 }),
+            Duration::from_secs(DEFAULT_TOOL_TIMEOUT_SEC),
+            Duration::from_secs(MAX_REQUESTED_BASH_TIMEOUT_SEC),
+        );
+
+        assert_eq!(timeout, Duration::from_secs(DEFAULT_TOOL_TIMEOUT_SEC));
+    }
+
+    #[test]
+    fn effective_tool_timeout_uses_default_for_zero_bash_timeout() {
+        let timeout = effective_tool_timeout(
+            "execute_bash",
+            &json!({ "timeout": 0 }),
+            Duration::from_secs(DEFAULT_TOOL_TIMEOUT_SEC),
+            Duration::from_secs(MAX_REQUESTED_BASH_TIMEOUT_SEC),
+        );
+
+        assert_eq!(timeout, Duration::from_secs(DEFAULT_TOOL_TIMEOUT_SEC));
     }
 }

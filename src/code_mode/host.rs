@@ -147,7 +147,14 @@ impl CellRuntimeHost for ExecutorCellRuntimeHost {
         let outcome = {
             let executor = self.tool_executor.lock().await;
             let remaining_cell_time = self.cell_deadline.saturating_duration_since(Instant::now());
-            let timeout = Duration::from_secs(85).min(remaining_cell_time);
+            let timeout = crate::tools::invocation::effective_tool_timeout(
+                &request.tool_name,
+                &args,
+                Duration::from_secs(
+                    crate::tools::invocation::DEFAULT_CODE_MODE_NESTED_TOOL_TIMEOUT_SEC,
+                ),
+                remaining_cell_time,
+            );
             executor
                 .execute(ToolExecutionRequest {
                     tool_name: request.tool_name.clone(),

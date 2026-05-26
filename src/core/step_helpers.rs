@@ -1007,7 +1007,14 @@ impl AgentLoop {
                     tool_name: call.name.clone(),
                     args: call.args.clone(),
                     origin: crate::tools::invocation::ToolCallOrigin::TopLevel,
-                    timeout: Duration::from_secs(120),
+                    timeout: crate::tools::invocation::effective_tool_timeout(
+                        &call.name,
+                        &call.args,
+                        Duration::from_secs(crate::tools::invocation::DEFAULT_TOOL_TIMEOUT_SEC),
+                        Duration::from_secs(
+                            crate::tools::invocation::MAX_REQUESTED_BASH_TIMEOUT_SEC,
+                        ),
+                    ),
                     trace_ctx: iteration_trace_ctx.clone(),
                     context_parent_span_id: tool_span
                         .as_ref()
