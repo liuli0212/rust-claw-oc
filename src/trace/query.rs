@@ -532,6 +532,7 @@ fn record_matches(record: &TraceRecord, query: &RecordQuery) -> bool {
     true
 }
 
+#[allow(clippy::too_many_arguments)]
 #[cfg(test)]
 mod tests {
     use super::*;
