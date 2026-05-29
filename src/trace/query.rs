@@ -563,7 +563,7 @@ mod tests {
             .join("\n");
         std::fs::write(path, format!("{body}\n")).unwrap();
     }
-
+    #[allow(clippy::too_many_arguments)]
     fn record(
         run_id: &str,
         session_id: &str,
