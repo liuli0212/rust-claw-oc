@@ -414,11 +414,9 @@ mod tests {
         assert!(out.contains("SECURITY WARNING"));
         assert!(out.contains(
             malicious
-                .replace("previous instructions", "previous instructions")
-                .as_str()
         ));
-    }
 
+    }
     // ── Unicode confusable & broader tag tests ─────────────────────
 
     #[test]
