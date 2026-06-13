@@ -144,8 +144,13 @@ impl WasmExecutor {
                 }
 
                 let ptr = buf_ptr as usize;
+                let len = secret_bytes.len();
                 let data = memory.data_mut(&mut caller);
-                data[ptr..ptr + secret_bytes.len()].copy_from_slice(secret_bytes);
+                if ptr.checked_add(len).map_or(true, |end| end > data.len()) {
+                    tracing::error!("❌ [Host Execution] Memory out of bounds");
+                    return -4;
+                }
+                data[ptr..ptr + len].copy_from_slice(secret_bytes);
 
                 tracing::info!("🔐 [Host Execution] 已向 Wasm 内存安全注入机密 ({} 字节)", secret_bytes.len());
                 
