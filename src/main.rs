@@ -88,6 +88,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // observe cancellation promptly, Tokio's default shutdown would wait
     // indefinitely and leave the CLI stuck after printing "Exiting...".
     runtime.shutdown_timeout(Duration::from_secs(2));
+    // Trace persistence runs on a dedicated thread, so give it a final chance
+    // to write records queued by the last agent turn before the process exits.
+    rusty_claw::trace::shared_bus().flush();
     result
 }
 

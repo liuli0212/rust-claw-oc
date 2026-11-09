@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fs::{File, OpenOptions};
 use std::io::Write;
+use std::sync::mpsc::{self, Sender, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -21,6 +22,15 @@ pub fn unix_ms_now() -> u64 {
         .as_millis() as u64
 }
 
+enum PersistTask {
+    Record {
+        record: Box<TraceRecord>,
+        summary: Box<RunSummary>,
+        force_summary_json: bool,
+    },
+    Flush(SyncSender<()>),
+}
+
 #[derive(Clone)]
 pub struct TraceBus {
     inner: Arc<TraceBusInner>,
@@ -28,19 +38,87 @@ pub struct TraceBus {
 
 struct TraceBusInner {
     live_tx: broadcast::Sender<TraceRecord>,
-    file_writers: Mutex<HashMap<String, File>>,
+    persist_tx: Sender<PersistTask>,
     summary_cache: Mutex<HashMap<String, RunSummary>>,
 }
 
 impl TraceBus {
     pub fn new() -> Self {
         let (live_tx, _) = broadcast::channel(2048);
+        let (persist_tx, persist_rx) = mpsc::channel::<PersistTask>();
+
+        std::thread::Builder::new()
+            .name("trace-persister".to_string())
+            .spawn(move || {
+                let mut file_writers: HashMap<String, File> = HashMap::new();
+                let mut dirty_summaries: HashMap<String, RunSummary> = HashMap::new();
+
+                while let Ok(first_task) = persist_rx.recv() {
+                    let mut tasks = vec![first_task];
+                    while let Ok(next_task) = persist_rx.try_recv() {
+                        tasks.push(next_task);
+                    }
+
+                    let mut flush_waiters = Vec::new();
+                    let mut batch_summaries: HashMap<String, RunSummary> = HashMap::new();
+                    for task in tasks {
+                        match task {
+                            PersistTask::Record {
+                                record,
+                                summary,
+                                force_summary_json,
+                            } => {
+                                write_record_to_disk(&mut file_writers, &record);
+                                super::sqlite::persist_record(&record);
+                                let summary = *summary;
+                                batch_summaries.insert(summary.run_id.clone(), summary.clone());
+                                if force_summary_json {
+                                    dirty_summaries.remove(&summary.run_id);
+                                    persist_summary(&summary);
+                                } else {
+                                    dirty_summaries.insert(summary.run_id.clone(), summary);
+                                }
+                            }
+                            PersistTask::Flush(ack) => {
+                                flush_waiters.push(ack);
+                            }
+                        }
+                    }
+
+                    // A run can produce many records in one batch. Persist its
+                    // latest summary once instead of rewriting the same SQLite
+                    // row for every record.
+                    for summary in batch_summaries.values() {
+                        super::sqlite::persist_run(summary);
+                    }
+
+                    // Flush any accumulated dirty summaries at the end of the batch
+                    for (_, summary) in dirty_summaries.drain() {
+                        persist_summary(&summary);
+                    }
+                    for writer in file_writers.values_mut() {
+                        let _ = writer.flush();
+                    }
+                    for ack in flush_waiters {
+                        let _ = ack.send(());
+                    }
+                }
+            })
+            .expect("failed to spawn trace-persister background thread");
+
         Self {
             inner: Arc::new(TraceBusInner {
                 live_tx,
-                file_writers: Mutex::new(HashMap::new()),
+                persist_tx,
                 summary_cache: Mutex::new(HashMap::new()),
             }),
+        }
+    }
+
+    pub fn flush(&self) {
+        let (tx, rx) = mpsc::sync_channel(1);
+        if self.inner.persist_tx.send(PersistTask::Flush(tx)).is_ok() {
+            let _ = rx.recv();
         }
     }
 
@@ -148,44 +226,15 @@ impl TraceBus {
 
     fn publish(&self, record: TraceRecord) {
         let _ = self.inner.live_tx.send(record.clone());
-        self.persist_record(&record);
-        self.update_summary(&record);
-    }
-
-    fn persist_record(&self, record: &TraceRecord) {
-        let line = match serde_json::to_string(record) {
-            Ok(line) => line,
-            Err(error) => {
-                tracing::warn!("failed to serialize trace record: {}", error);
-                return;
-            }
-        };
-
-        let path = StoragePaths::trace_run_records_file(&record.run_id);
-        if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-
-        let mut writers = self.inner.file_writers.lock().unwrap();
-        let file = writers.entry(record.run_id.clone()).or_insert_with(|| {
-            OpenOptions::new()
-                .create(true)
-                .append(true)
-                .open(&path)
-                .unwrap_or_else(|error| panic!("failed to open trace file {:?}: {}", path, error))
+        let (summary, force_summary_json) = self.update_summary_in_memory(&record);
+        let _ = self.inner.persist_tx.send(PersistTask::Record {
+            record: Box::new(record),
+            summary: Box::new(summary),
+            force_summary_json,
         });
-
-        if let Err(error) = file.write_all(line.as_bytes()) {
-            tracing::warn!("failed to write trace record: {}", error);
-            return;
-        }
-        if let Err(error) = file.write_all(b"\n") {
-            tracing::warn!("failed to write trace newline: {}", error);
-        }
-        super::sqlite::persist_record(record);
     }
 
-    fn update_summary(&self, record: &TraceRecord) {
+    fn update_summary_in_memory(&self, record: &TraceRecord) -> (RunSummary, bool) {
         let root_session_id =
             root_session_id_from_attrs(&record.attrs).unwrap_or_else(|| record.session_id.clone());
         let mut cache = self.inner.summary_cache.lock().unwrap();
@@ -251,6 +300,11 @@ impl TraceBus {
                 .or_else(|| summary.model.clone());
         }
 
+        let is_lifecycle_boundary = matches!(
+            record.name.as_str(),
+            "run_started" | "run_finished" | "run_failed" | "run_cancelled"
+        );
+
         if record.name == "run_finished"
             || record.name == "run_failed"
             || record.name == "run_cancelled"
@@ -308,8 +362,46 @@ impl TraceBus {
             });
         }
 
-        persist_summary(summary);
-        super::sqlite::persist_run(summary);
+        (summary.clone(), is_lifecycle_boundary)
+    }
+}
+
+fn write_record_to_disk(writers: &mut HashMap<String, File>, record: &TraceRecord) {
+    let line = match serde_json::to_string(record) {
+        Ok(line) => line,
+        Err(error) => {
+            tracing::warn!("failed to serialize trace record: {}", error);
+            return;
+        }
+    };
+
+    let path = StoragePaths::trace_run_records_file(&record.run_id);
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+
+    if !writers.contains_key(&record.run_id) {
+        match OpenOptions::new().create(true).append(true).open(&path) {
+            Ok(file) => {
+                writers.insert(record.run_id.clone(), file);
+            }
+            Err(error) => {
+                tracing::warn!("failed to open trace file {:?}: {}", path, error);
+                return;
+            }
+        }
+    }
+
+    let Some(file) = writers.get_mut(&record.run_id) else {
+        return;
+    };
+
+    if let Err(error) = file.write_all(line.as_bytes()) {
+        tracing::warn!("failed to write trace record: {}", error);
+        return;
+    }
+    if let Err(error) = file.write_all(b"\n") {
+        tracing::warn!("failed to write trace newline: {}", error);
     }
 }
 

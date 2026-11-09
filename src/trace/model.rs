@@ -195,7 +195,7 @@ pub struct TraceSeed {
     pub parent_span_id: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct TraceArtifacts {
     pub files: Vec<String>,
     pub evidence: Vec<Value>,

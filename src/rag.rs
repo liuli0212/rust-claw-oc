@@ -71,6 +71,11 @@ impl VectorStore {
 
         // Open a SQLite connection for hybrid search
         let conn = Connection::open(".rusty_claw_memory.db")?;
+        conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;",
+        )?;
 
         // Initialize the tables
         // 1. chunks: The source of truth
@@ -227,23 +232,28 @@ impl VectorStore {
         // Lock ordering rule: always conn -> chunks to avoid deadlocks with insert_chunk.
         let fts_scores: std::collections::HashMap<i64, f64> = {
             let conn = self.conn.lock().unwrap();
-            // Naive query sanitization
-            let safe_query = query.replace("\"", "").replace("'", "");
-            let fts_query = format!("\"{}\"", safe_query);
+            let terms: Vec<String> = query
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .filter(|term| !term.is_empty())
+                .map(|term| format!("\"{}\"", term))
+                .collect();
             let mut scores = std::collections::HashMap::new();
-            let mut stmt = conn.prepare(
-                "SELECT content_rowid, bm25(chunks_fts) FROM chunks_fts WHERE chunks_fts MATCH ?1 ORDER BY bm25(chunks_fts) LIMIT 50"
-            )?;
-            let fts_iter = stmt.query_map(params![fts_query], |row| {
-                let id: i64 = row.get(0)?;
-                let score: f64 = row.get(1)?;
-                Ok((id, score))
-            });
+            if !terms.is_empty() {
+                let fts_query = terms.join(" OR ");
+                let mut stmt = conn.prepare(
+                    "SELECT content_rowid, bm25(chunks_fts) FROM chunks_fts WHERE chunks_fts MATCH ?1 ORDER BY bm25(chunks_fts) LIMIT 50"
+                )?;
+                let fts_iter = stmt.query_map(params![fts_query], |row| {
+                    let id: i64 = row.get(0)?;
+                    let score: f64 = row.get(1)?;
+                    Ok((id, score))
+                });
 
-            if let Ok(iter) = fts_iter {
-                for (id, score) in iter.flatten() {
-                    // SQLite BM25 is negative (more negative = better). We invert it.
-                    scores.insert(id, score.abs());
+                if let Ok(iter) = fts_iter {
+                    for (id, score) in iter.flatten() {
+                        // SQLite BM25 is negative (more negative = better). We invert it.
+                        scores.insert(id, score.abs());
+                    }
                 }
             }
             scores
@@ -276,9 +286,13 @@ impl VectorStore {
             .fold(0.0f64, |a, &b| a.max(b))
             .max(0.001);
 
-        // Consider candidates: Top 50 from vector + Top 50 from keywords (union)
-        // Optimization: Just re-rank the top 100 vector results + any FTS hits
-        for (idx, v_score) in scored_chunks.iter().take(100).copied() {
+        // Candidate union: Top 100 from vector + any FTS hits outside Top 100 vector
+        for &(idx, v_score) in scored_chunks.iter().take(100).chain(
+            scored_chunks
+                .iter()
+                .skip(100)
+                .filter(|&&(idx, _)| fts_scores.contains_key(&chunks[idx].id)),
+        ) {
             let chunk = &chunks[idx];
             let normalized_v = v_score.max(0.0) / max_vector_score;
             let k_score = fts_scores.get(&chunk.id).copied().unwrap_or(0.0);

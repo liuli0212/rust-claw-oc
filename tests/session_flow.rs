@@ -3,7 +3,6 @@ mod support;
 use rusty_claw::context::{AgentContext, FunctionCall};
 use rusty_claw::core::{AgentLoop, RunExit};
 use rusty_claw::task_state::TaskStateStore;
-use rusty_claw::telemetry::TelemetryExporter;
 use rusty_claw::tools::Tool;
 use std::sync::Arc;
 use support::capture_output::CaptureOutput;
@@ -43,7 +42,6 @@ async fn test_single_turn_tool_call_and_finish() {
 
     let context = AgentContext::new();
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let task_state_store = Arc::new(TaskStateStore::new(&session_id));
 
     let mut agent = AgentLoop::new(
@@ -53,7 +51,6 @@ async fn test_single_turn_tool_call_and_finish() {
         tools,
         context,
         output.clone(),
-        Arc::new(telemetry),
         task_state_store,
     );
 
@@ -132,7 +129,6 @@ async fn test_read_then_write_file() {
 
     let context = AgentContext::new();
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let task_state_store = Arc::new(TaskStateStore::new(&session_id));
 
     let mut agent = AgentLoop::new(
@@ -142,7 +138,6 @@ async fn test_read_then_write_file() {
         tools,
         context,
         output.clone(),
-        Arc::new(telemetry),
         task_state_store,
     );
 
@@ -211,7 +206,6 @@ async fn test_tool_failure_and_recovery() {
 
     let context = AgentContext::new();
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let task_state_store = Arc::new(TaskStateStore::new(&session_id));
 
     let mut agent = AgentLoop::new(
@@ -221,7 +215,6 @@ async fn test_tool_failure_and_recovery() {
         tools,
         context,
         output.clone(),
-        Arc::new(telemetry),
         task_state_store,
     );
 
@@ -338,7 +331,6 @@ async fn test_large_output_compression() {
     context.max_history_tokens = 1000;
 
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let task_state_store = Arc::new(TaskStateStore::new(&session_id));
 
     let mut agent = AgentLoop::new(
@@ -348,7 +340,6 @@ async fn test_large_output_compression() {
         tools,
         context,
         output.clone(),
-        Arc::new(telemetry),
         task_state_store,
     );
 
@@ -404,7 +395,6 @@ async fn test_cancel_task() {
 
     let context = AgentContext::new();
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let task_state_store = Arc::new(TaskStateStore::new(&session_id));
 
     let mut agent = AgentLoop::new(
@@ -414,7 +404,6 @@ async fn test_cancel_task() {
         tools,
         context,
         output.clone(),
-        Arc::new(telemetry),
         task_state_store,
     );
 

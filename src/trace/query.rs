@@ -30,7 +30,19 @@ pub struct RecordQuery {
     pub iteration: Option<u32>,
 }
 
+/// Waits until all trace records queued on the shared bus are persisted, so
+/// queries observe a consistent view. Public query entry points call this
+/// exactly once; internal `load_*` helpers never flush.
+fn flush_pending() {
+    super::shared_bus().flush();
+}
+
 pub fn list_runs(query: &RunQuery) -> Vec<RunSummary> {
+    flush_pending();
+    load_runs(query)
+}
+
+fn load_runs(query: &RunQuery) -> Vec<RunSummary> {
     let mut runs = sqlite_or_json_runs();
     runs.retain(|summary| run_matches(summary, query));
     runs.sort_by_key(|run| std::cmp::Reverse(run.started_at_unix_ms));
@@ -38,6 +50,11 @@ pub fn list_runs(query: &RunQuery) -> Vec<RunSummary> {
 }
 
 pub fn get_run(run_id: &str) -> Option<RunSummary> {
+    flush_pending();
+    load_run(run_id)
+}
+
+fn load_run(run_id: &str) -> Option<RunSummary> {
     if let Some(run) = super::sqlite::get_run(run_id) {
         return Some(run);
     }
@@ -47,8 +64,9 @@ pub fn get_run(run_id: &str) -> Option<RunSummary> {
 }
 
 pub fn get_run_overview(run_id: &str) -> Option<RunOverview> {
-    let summary = get_run(run_id)?;
-    let records = get_records(run_id, &RecordQuery::default());
+    flush_pending();
+    let summary = load_run(run_id)?;
+    let records = load_records(run_id, &RecordQuery::default());
     let spans = collect_span_summaries(&records);
     let mut turn_ids = HashSet::new();
     let mut iteration_ids = HashSet::new();
@@ -126,6 +144,11 @@ pub fn get_run_overview(run_id: &str) -> Option<RunOverview> {
 }
 
 pub fn get_records(run_id: &str, query: &RecordQuery) -> Vec<TraceRecord> {
+    flush_pending();
+    load_records(run_id, query)
+}
+
+fn load_records(run_id: &str, query: &RecordQuery) -> Vec<TraceRecord> {
     let mut records = super::sqlite::get_records(run_id).unwrap_or_default();
     if records.is_empty() {
         records = json_records(run_id);
@@ -257,12 +280,13 @@ pub fn find_run_for_subsession(
     parent_session_id: &str,
     sub_session_id: &str,
 ) -> Option<RunSummary> {
-    let runs = list_runs(&RunQuery {
+    flush_pending();
+    let runs = load_runs(&RunQuery {
         session_id: Some(parent_session_id.to_string()),
         ..RunQuery::default()
     });
     for run in runs {
-        let records = get_records(&run.run_id, &RecordQuery::default());
+        let records = load_records(&run.run_id, &RecordQuery::default());
         if records.iter().any(|record| {
             record.session_id == sub_session_id
                 || record.attrs.get("sub_session_id").and_then(Value::as_str)
@@ -536,7 +560,7 @@ fn record_matches(record: &TraceRecord, query: &RecordQuery) -> bool {
 mod tests {
     use super::*;
     use crate::schema::CURRENT_SCHEMA_VERSION;
-    use crate::trace::{TraceActor, TraceKind, TraceLevel, TraceStatus};
+    use crate::trace::{TraceActor, TraceBus, TraceContext, TraceKind, TraceLevel, TraceStatus};
     use serial_test::serial;
 
     fn unique_run_id(prefix: &str) -> String {
@@ -601,6 +625,41 @@ mod tests {
     fn cleanup(run_id: &str) {
         let _ = std::fs::remove_file(StoragePaths::trace_run_summary_file(run_id));
         let _ = std::fs::remove_file(StoragePaths::trace_run_records_file(run_id));
+    }
+
+    #[test]
+    #[serial]
+    fn trace_bus_flush_persists_queued_record() {
+        let run_id = unique_run_id("trace_flush_test");
+        cleanup(&run_id);
+
+        let bus = TraceBus::new();
+        bus.record_event(
+            &TraceContext {
+                trace_id: run_id.clone(),
+                run_id: run_id.clone(),
+                session_id: "flush_session".to_string(),
+                root_session_id: "flush_session".to_string(),
+                task_id: None,
+                turn_id: None,
+                iteration: None,
+                parent_span_id: None,
+            },
+            TraceActor::MainAgent,
+            "flush_test_event",
+            TraceStatus::Ok,
+            Some("persisted".to_string()),
+            serde_json::json!({}),
+        );
+
+        bus.flush();
+
+        let records = std::fs::read_to_string(StoragePaths::trace_run_records_file(&run_id))
+            .expect("flushed trace record should be readable");
+        assert!(records.contains("flush_test_event"));
+        assert!(std::fs::read_to_string(StoragePaths::trace_run_summary_file(&run_id)).is_ok());
+
+        cleanup(&run_id);
     }
 
     #[test]

@@ -28,7 +28,6 @@ pub mod subagent_notification;
 pub mod subagent_runtime;
 pub mod task_state;
 pub mod telegram;
-pub mod telemetry;
 pub mod tools;
 pub mod trace;
 pub mod ui;

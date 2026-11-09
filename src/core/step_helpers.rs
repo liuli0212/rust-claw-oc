@@ -316,13 +316,7 @@ impl AgentLoop {
         })
     }
 
-    pub(super) fn initialize_task_state(
-        &self,
-        goal: &str,
-    ) -> (
-        crate::task_state::TaskStateSnapshot,
-        crate::schema::CorrelationIds,
-    ) {
+    pub(super) fn initialize_task_state(&self, goal: &str) -> crate::task_state::TaskStateSnapshot {
         let mut state = self
             .task_state_store
             .load()
@@ -348,19 +342,7 @@ impl AgentLoop {
             let _ = self.task_state_store.save(&state);
         }
 
-        let correlation_ids = crate::schema::CorrelationIds {
-            session_id: self.session_id.clone(),
-            task_id: Some(current_task_id.clone()),
-            run_id: None,
-            turn_id: self
-                .context
-                .current_turn
-                .as_ref()
-                .map(|turn| turn.turn_id.clone()),
-            event_id: None,
-        };
-
-        (state, correlation_ids)
+        state
     }
 
     pub(super) fn parse_tool_envelope(
@@ -459,7 +441,6 @@ impl AgentLoop {
             );
             self.output.flush().await;
             self.context.end_turn();
-            self.telemetry.end_span("agent_step");
             return Some(RunExit::YieldedToUser);
         }
 
@@ -501,7 +482,6 @@ impl AgentLoop {
                 );
                 self.output.flush().await;
                 self.context.end_turn();
-                self.telemetry.end_span("agent_step");
                 return Some(RunExit::YieldedToUser);
             }
 
@@ -572,12 +552,9 @@ impl AgentLoop {
         Ok(())
     }
 
-    pub(super) async fn finalize_exit(&mut self, exit: RunExit, end_span: bool) -> RunExit {
+    pub(super) async fn finalize_exit(&mut self, exit: RunExit) -> RunExit {
         self.output.flush().await;
         self.context.end_turn();
-        if end_span {
-            self.telemetry.end_span("agent_step");
-        }
         let (end_name, status, summary) = match &exit {
             RunExit::Finished(summary) => ("run_finished", TraceStatus::Ok, Some(summary.clone())),
             RunExit::StoppedByUser => (
@@ -606,7 +583,6 @@ impl AgentLoop {
         self.output.on_task_finish(&summary).await;
         self.output.flush().await;
         self.context.end_turn();
-        self.telemetry.end_span("agent_step");
         self.finish_active_trace("run_finished", TraceStatus::Ok, Some(summary.clone()));
         RunExit::Finished(summary)
     }
@@ -616,7 +592,7 @@ impl AgentLoop {
         task_state: &mut TaskState,
     ) -> Option<RunExit> {
         if self.is_cancelled() {
-            return Some(self.finalize_exit(RunExit::StoppedByUser, true).await);
+            return Some(self.finalize_exit(RunExit::StoppedByUser).await);
         }
 
         task_state.iterations += 1;
@@ -676,10 +652,7 @@ impl AgentLoop {
 
             let summary = self.generate_status_summary().await;
 
-            return Some(
-                self.finalize_exit(RunExit::EnergyDepleted(summary), true)
-                    .await,
-            );
+            return Some(self.finalize_exit(RunExit::EnergyDepleted(summary)).await);
         }
 
         None
@@ -691,22 +664,12 @@ impl AgentLoop {
         current_tools: &[Arc<dyn Tool>],
         iteration_trace_ctx: Option<crate::trace::TraceContext>,
     ) -> Result<StreamCollectionOutcome, Box<dyn std::error::Error + Send + Sync>> {
-        // Extension hook: before_prompt_build — let extensions inject skill contract/instructions
+        // Extension hook: before_prompt_build — let extensions inject prompt sections
         let mut draft = crate::core::extensions::PromptDraft::default();
         for ext in &self.extensions {
             draft = ext.before_prompt_build(draft).await;
         }
 
-        // If an extension injected a skill contract, attach it to context for prompt assembly
-        if let Some(contract) = &draft.skill_contract {
-            self.context.skill_contract = Some(contract.clone());
-        } else {
-            self.context.skill_contract = None;
-        }
-        self.context.skill_instructions = draft.skill_instructions.clone();
-        self.context.skill_state_summary = draft.skill_state_summary.clone();
-
-        let mut execution_notices = draft.execution_notices;
         let code_mode_visible = self.llm.capabilities().supports_code_mode
             && current_tools
                 .iter()
@@ -721,14 +684,9 @@ impl AgentLoop {
                 &available_nested_tools,
                 self.code_mode_format,
             );
-            execution_notices = Some(match execution_notices {
-                Some(existing) if !existing.trim().is_empty() => {
-                    format!("{existing}\n\n{code_mode_notice}")
-                }
-                _ => code_mode_notice,
-            });
+            draft.append_execution_notice(code_mode_notice);
         }
-        self.context.execution_notices = execution_notices;
+        self.context.extension_sections = draft.into_sections();
 
         let max_tokens = self.context.max_history_tokens;
         let assembler = crate::context_assembler::ContextAssembler::new(max_tokens);
@@ -752,10 +710,9 @@ impl AgentLoop {
             *consecutive_empty_responses += 1;
             if *consecutive_empty_responses >= Self::MAX_CONSECUTIVE_EMPTY_RESPONSES {
                 return Some(
-                    self.finalize_exit(
-                        RunExit::CriticallyFailed("Too many empty responses".to_string()),
-                        false,
-                    )
+                    self.finalize_exit(RunExit::CriticallyFailed(
+                        "Too many empty responses".to_string(),
+                    ))
                     .await,
                 );
             }
@@ -870,6 +827,13 @@ impl AgentLoop {
                 is_autopilot: self.is_autopilot,
                 todos_path: self.todos_path(),
                 execution_guard_state: self.execution_guard_state.clone(),
+                code_mode: Some(crate::tools::invocation::CodeModeExecutorContext {
+                    service: self.code_mode_service.clone(),
+                    trace_bus: self.trace_bus.clone(),
+                    provider: self.llm.provider_name().to_string(),
+                    model: self.llm.model_name().to_string(),
+                    output: self.output.clone(),
+                }),
             },
         )
     }
@@ -944,67 +908,10 @@ impl AgentLoop {
                 };
             }
 
-            if matches!(call.name.as_str(), "exec" | "wait") {
-                let mut exec_outcome = crate::code_mode::entry::dispatch_tool_call(
-                    call,
-                    crate::code_mode::entry::CodeModeDispatchConfig {
-                        current_tools: current_tools.to_vec(),
-                        extensions: self.extensions.clone(),
-                        service: self.code_mode_service.clone(),
-                        session_id: self.session_id.clone(),
-                        reply_to: self.reply_to.clone(),
-                        remaining_steps: tool_executor.remaining_steps(),
-                        session_deadline: self.session_deadline,
-                        iteration_trace_ctx: iteration_trace_ctx.clone(),
-                        parent_span_id: tool_span.as_ref().map(|span| span.span_id().to_string()),
-                        trace_bus: self.trace_bus.clone(),
-                        provider: self.llm.provider_name().to_string(),
-                        model: self.llm.model_name().to_string(),
-                        cancel_token: self.cancel_token.clone(),
-                        output: self.output.clone(),
-                        is_autopilot: self.is_autopilot,
-                        todos_path: self.todos_path(),
-                        execution_guard_state: self.execution_guard_state.clone(),
-                    },
-                )
-                .await;
-                if let Some(signal) = tool_executor.record_action_outcome(
-                    &call.name,
-                    &call.args,
-                    exec_outcome.is_error,
-                ) {
-                    exec_outcome.result = signal.message().to_string();
-                    exec_outcome.is_error = true;
-                    exec_outcome.guard_signal = Some(signal);
-                }
-                if let Some(span) = tool_span.take() {
-                    span.finish(
-                        if exec_outcome.is_error {
-                            "tool_failed"
-                        } else {
-                            "tool_finished"
-                        },
-                        if exec_outcome.is_error {
-                            TraceStatus::Error
-                        } else {
-                            TraceStatus::Ok
-                        },
-                        Some(crate::context::AgentContext::truncate_chars(
-                            &exec_outcome.result,
-                            240,
-                        )),
-                        serde_json::json!({
-                            "tool_name": call.name,
-                            "result_preview": crate::context::AgentContext::truncate_chars(&exec_outcome.result, 500),
-                        }),
-                    );
-                }
-                return exec_outcome;
-            }
-
             let outcome = tool_executor
                 .execute(crate::tools::invocation::ToolExecutionRequest {
                     tool_name: call.name.clone(),
+                    call_id: call.id.clone(),
                     args: call.args.clone(),
                     origin: crate::tools::invocation::ToolCallOrigin::TopLevel,
                     timeout: crate::tools::invocation::effective_tool_timeout(
@@ -1098,6 +1005,13 @@ impl AgentLoop {
                     existing.source_kind != kind || existing.source_path != source_path
                 });
             } else if kind == "diagnostic" {
+                self.context
+                    .active_evidence
+                    .retain(|existing| existing.source_kind != kind);
+            } else if kind == "memory" {
+                // Memory search results are query-scoped. Keeping every past
+                // search in the persistent evidence list causes stale results
+                // to crowd out the current task's context.
                 self.context
                     .active_evidence
                     .retain(|existing| existing.source_kind != kind);

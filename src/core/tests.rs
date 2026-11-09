@@ -190,7 +190,6 @@ fn make_agent_loop(
     llm: Arc<TestLlmClient>,
     session_id: &str,
 ) -> AgentLoop {
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -198,7 +197,6 @@ fn make_agent_loop(
         Vec::new(),
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     )
 }
@@ -531,7 +529,6 @@ async fn test_step_yields_after_ask_user_tool_result() {
     let session_id = "test-ask-user-yield";
     cleanup_session(session_id);
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -539,7 +536,6 @@ async fn test_step_yields_after_ask_user_tool_result() {
         vec![Arc::new(AskUserTool)],
         AgentContext::new(),
         output.clone(),
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     );
 
@@ -563,7 +559,6 @@ async fn test_code_mode_notice_is_added_when_exec_is_visible() {
     let session_id = "test-code-mode-notice";
     cleanup_session(session_id);
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let task_state_store = Arc::new(crate::task_state::TaskStateStore::new(session_id));
     let mut agent = AgentLoop::new(
         session_id.to_string(),
@@ -572,7 +567,6 @@ async fn test_code_mode_notice_is_added_when_exec_is_visible() {
         vec![Arc::new(crate::tools::ExecTool)],
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         task_state_store,
     );
 
@@ -598,7 +592,6 @@ async fn test_code_mode_text_command_notice_explains_sentinel_and_wait() {
     let session_id = "test-code-mode-text-command-notice";
     cleanup_session(session_id);
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let task_state_store = Arc::new(crate::task_state::TaskStateStore::new(session_id));
     let mut agent = AgentLoop::new(
         session_id.to_string(),
@@ -610,7 +603,6 @@ async fn test_code_mode_text_command_notice_explains_sentinel_and_wait() {
         ],
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         task_state_store,
     );
     agent.set_code_mode_format(crate::code_mode::description::CodeModeFormat::TextCommand);
@@ -649,7 +641,6 @@ async fn test_code_mode_notice_is_omitted_when_provider_disables_it() {
     let session_id = "test-code-mode-disabled";
     cleanup_session(session_id);
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let task_state_store = Arc::new(crate::task_state::TaskStateStore::new(session_id));
     let mut agent = AgentLoop::new(
         session_id.to_string(),
@@ -658,7 +649,6 @@ async fn test_code_mode_notice_is_omitted_when_provider_disables_it() {
         vec![Arc::new(crate::tools::ExecTool)],
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         task_state_store,
     );
 
@@ -687,7 +677,6 @@ async fn test_code_mode_nested_tool_context_is_enriched_by_extensions() {
     });
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(crate::tools::ExecTool), echo_tool];
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -695,7 +684,6 @@ async fn test_code_mode_nested_tool_context_is_enriched_by_extensions() {
         tools.clone(),
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     );
     agent.add_extension(Arc::new(ContextTaggingExtension));
@@ -789,7 +777,6 @@ async fn test_code_mode_nested_tool_respects_autopilot_denials() {
         }),
     ];
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -797,7 +784,6 @@ async fn test_code_mode_nested_tool_respects_autopilot_denials() {
         tools.clone(),
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     );
     agent.enable_autopilot();
@@ -874,7 +860,6 @@ async fn test_code_mode_nested_hidden_tools_are_rejected_before_execution() {
         }),
     ];
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -882,7 +867,6 @@ async fn test_code_mode_nested_hidden_tools_are_rejected_before_execution() {
         tools.clone(),
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     );
 
@@ -937,7 +921,6 @@ async fn test_code_mode_nested_step_budget_exhaustion_is_reported() {
         echo_tool,
     ];
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -945,7 +928,6 @@ async fn test_code_mode_nested_step_budget_exhaustion_is_reported() {
         tools.clone(),
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     );
 
@@ -1000,7 +982,6 @@ async fn test_code_mode_trace_events_include_exec_metadata() {
     });
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(crate::tools::ExecTool), echo_tool];
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -1008,7 +989,6 @@ async fn test_code_mode_trace_events_include_exec_metadata() {
         tools.clone(),
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     );
     agent.begin_trace_run("trace code mode", None);
@@ -1119,7 +1099,6 @@ async fn test_canary_leak_redacts_history_and_suppresses_output() {
     let session_id = "test-canary-leak-redact";
     cleanup_session(session_id);
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -1127,7 +1106,6 @@ async fn test_canary_leak_redacts_history_and_suppresses_output() {
         Vec::new(),
         AgentContext::new(),
         output.clone(),
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     );
 
@@ -1195,7 +1173,6 @@ async fn test_canary_leak_via_tool_call_args_is_caught() {
     let session_id = "test-canary-leak-via-args";
     cleanup_session(session_id);
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -1203,7 +1180,6 @@ async fn test_canary_leak_via_tool_call_args_is_caught() {
         Vec::new(),
         AgentContext::new(),
         output.clone(),
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     );
 
@@ -1243,7 +1219,6 @@ async fn test_code_mode_failed_cells_emit_error_tool_envelopes() {
 
     let tools: Vec<Arc<dyn Tool>> = vec![Arc::new(crate::tools::ExecTool)];
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.to_string(),
         llm,
@@ -1251,7 +1226,6 @@ async fn test_code_mode_failed_cells_emit_error_tool_envelopes() {
         tools.clone(),
         AgentContext::new(),
         output,
-        Arc::new(telemetry),
         Arc::new(crate::task_state::TaskStateStore::new(session_id)),
     );
 

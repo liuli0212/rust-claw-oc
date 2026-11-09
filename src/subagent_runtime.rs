@@ -322,7 +322,7 @@ struct SubagentRuntimeInner {
     notifications: tokio::sync::RwLock<HashMap<String, Vec<SubagentNotification>>>,
     running_jobs: Arc<AtomicUsize>,
     max_concurrent_jobs: usize,
-    llm: Arc<dyn LlmClient>,
+    llm: std::sync::RwLock<Arc<dyn LlmClient>>,
     base_tools: Vec<Arc<dyn Tool>>,
 }
 
@@ -600,7 +600,7 @@ impl SubagentRuntime {
                 notifications: tokio::sync::RwLock::new(HashMap::new()),
                 running_jobs: Arc::new(AtomicUsize::new(0)),
                 max_concurrent_jobs: max_concurrent_jobs.max(1),
-                llm,
+                llm: std::sync::RwLock::new(llm),
                 base_tools,
             }),
         };
@@ -615,6 +615,15 @@ impl SubagentRuntime {
         });
 
         runtime
+    }
+
+    pub fn update_llm(&self, llm: Arc<dyn LlmClient>) {
+        let mut guard = self
+            .inner
+            .llm
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = llm;
     }
 
     pub async fn spawn_job(
@@ -994,9 +1003,15 @@ impl SubagentRuntime {
             );
         }
 
+        let current_llm = self
+            .inner
+            .llm
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
         let executed = match build_subagent_session(
             &parent_ctx,
-            self.inner.llm.clone(),
+            current_llm,
             &self.inner.base_tools,
             crate::session::factory::SubagentSessionConfig {
                 sub_session_id: Some(sub_session_id),

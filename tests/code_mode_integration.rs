@@ -5,7 +5,6 @@ use rusty_claw::code_mode::TEXT_COMMAND_EXEC_SENTINEL;
 use rusty_claw::context::{AgentContext, FunctionCall};
 use rusty_claw::core::{AgentLoop, RunExit};
 use rusty_claw::task_state::TaskStateStore;
-use rusty_claw::telemetry::TelemetryExporter;
 use rusty_claw::tools::protocol::ToolExecutionEnvelope;
 use rusty_claw::tools::Tool;
 use serial_test::serial;
@@ -98,7 +97,6 @@ text(`text-mode: ${res.output}`);
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(TelemetryExporter::new().0),
         Arc::new(TaskStateStore::new(&session_id)),
     );
     agent.set_code_mode_format(CodeModeFormat::TextCommand);
@@ -199,7 +197,6 @@ text(`text-mode: ${res.output}`);
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(TelemetryExporter::new().0),
         Arc::new(TaskStateStore::new(&session_id)),
     );
     agent.set_code_mode_format(CodeModeFormat::TextCommand);
@@ -290,7 +287,6 @@ setTimeout(() => {
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(TelemetryExporter::new().0),
         Arc::new(TaskStateStore::new(&session_id)),
     );
     agent.set_code_mode_format(CodeModeFormat::TextCommand);
@@ -378,7 +374,6 @@ async fn test_code_mode_full_flow_exec_flush_wait_complete() {
 
     let context = AgentContext::new();
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let task_state_store = Arc::new(TaskStateStore::new(&session_id));
 
     let mut agent = AgentLoop::new(
@@ -388,7 +383,6 @@ async fn test_code_mode_full_flow_exec_flush_wait_complete() {
         tools.clone(),
         context,
         output.clone(),
-        Arc::new(telemetry),
         task_state_store,
     );
 
@@ -468,7 +462,6 @@ async fn test_code_mode_uses_raw_nested_output_but_fences_llm_payload() {
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(TelemetryExporter::new().0),
         Arc::new(TaskStateStore::new(&session_id)),
     );
 
@@ -567,7 +560,6 @@ async fn test_code_mode_flush_without_value_does_not_throw_type_error() {
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(TelemetryExporter::new().0),
         Arc::new(TaskStateStore::new(&session_id)),
     );
 
@@ -644,7 +636,6 @@ async fn test_code_mode_wait_timeout() {
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(TelemetryExporter::new().0),
         Arc::new(TaskStateStore::new(&session_id)),
     );
 
@@ -706,7 +697,6 @@ async fn test_code_mode_multi_cell_session() {
     ]));
 
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.clone(),
         llm.clone(),
@@ -714,7 +704,6 @@ async fn test_code_mode_multi_cell_session() {
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(telemetry),
         Arc::new(TaskStateStore::new(&session_id)),
     );
 
@@ -758,7 +747,6 @@ async fn test_code_mode_error_propagation() {
     }]));
 
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.clone(),
         llm.clone(),
@@ -766,7 +754,6 @@ async fn test_code_mode_error_propagation() {
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(telemetry),
         Arc::new(TaskStateStore::new(&session_id)),
     );
 
@@ -829,7 +816,6 @@ async fn test_code_mode_nested_tool_error() {
     }]));
 
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.clone(),
         llm.clone(),
@@ -837,7 +823,6 @@ async fn test_code_mode_nested_tool_error() {
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(telemetry),
         Arc::new(TaskStateStore::new(&session_id)),
     );
 
@@ -904,7 +889,6 @@ async fn test_code_mode_timer_completion() {
     ]));
 
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.clone(),
         llm.clone(),
@@ -912,7 +896,6 @@ async fn test_code_mode_timer_completion() {
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(telemetry),
         Arc::new(TaskStateStore::new(&session_id)),
     );
 
@@ -979,7 +962,6 @@ async fn test_code_mode_cancel_clears_active_cell_for_next_exec() {
     ]));
 
     let output = Arc::new(CaptureOutput::new());
-    let (telemetry, _handle) = TelemetryExporter::new();
     let mut agent = AgentLoop::new(
         session_id.clone(),
         llm,
@@ -987,7 +969,6 @@ async fn test_code_mode_cancel_clears_active_cell_for_next_exec() {
         tools,
         AgentContext::new(),
         output.clone(),
-        Arc::new(telemetry),
         Arc::new(TaskStateStore::new(&session_id)),
     );
 

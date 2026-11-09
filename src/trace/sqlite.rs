@@ -1,12 +1,11 @@
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 
-use once_cell::sync::Lazy;
 use rusqlite::{params, Connection};
 
 use super::model::{RunSummary, TraceActor, TraceKind, TraceLevel, TraceRecord, TraceStatus};
 use crate::schema::StoragePaths;
 
-static TRACE_DB: Lazy<Mutex<Option<Connection>>> = Lazy::new(|| Mutex::new(None));
+static TRACE_DB: LazyLock<Mutex<Option<Connection>>> = LazyLock::new(|| Mutex::new(None));
 
 pub(crate) fn persist_record(record: &TraceRecord) {
     let _ = with_conn(|conn| {
@@ -178,6 +177,10 @@ fn open_connection() -> rusqlite::Result<Connection> {
 fn init_schema(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         r#"
+        PRAGMA journal_mode = WAL;
+        PRAGMA synchronous = NORMAL;
+        PRAGMA busy_timeout = 5000;
+
         CREATE TABLE IF NOT EXISTS runs (
             run_id TEXT PRIMARY KEY,
             trace_id TEXT NOT NULL,

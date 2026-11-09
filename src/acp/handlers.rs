@@ -213,7 +213,7 @@ pub(super) async fn handle_run(
 pub(super) async fn handle_trace_runs(
     Query(query): Query<TraceRunsQuery>,
 ) -> Json<Vec<crate::trace::RunSummary>> {
-    Json(crate::trace::list_runs(&crate::trace::RunQuery {
+    let run_query = crate::trace::RunQuery {
         session_id: query.session_id,
         task_id: query.task_id,
         status: query.status,
@@ -222,14 +222,32 @@ pub(super) async fn handle_trace_runs(
         from_unix_ms: query.from,
         to_unix_ms: query.to,
         min_duration_ms: query.min_duration_ms,
-    }))
+    };
+    Json(run_trace_query(move || crate::trace::list_runs(&run_query)).await)
+}
+
+/// Trace queries block on persistence flush and SQLite I/O, so they run on the
+/// blocking pool instead of stalling Tokio worker threads.
+#[cfg(feature = "acp")]
+async fn run_trace_query<T, F>(query: F) -> T
+where
+    T: Default + Send + 'static,
+    F: FnOnce() -> T + Send + 'static,
+{
+    tokio::task::spawn_blocking(query)
+        .await
+        .unwrap_or_else(|error| {
+            tracing::warn!("trace query task failed: {}", error);
+            T::default()
+        })
 }
 
 #[cfg(feature = "acp")]
 pub(super) async fn handle_trace_run(
     Path(run_id): Path<String>,
 ) -> Result<Json<crate::trace::RunOverview>, StatusCode> {
-    crate::trace::get_run_overview(&run_id)
+    run_trace_query(move || crate::trace::get_run_overview(&run_id))
+        .await
         .map(Json)
         .ok_or(StatusCode::NOT_FOUND)
 }
@@ -239,30 +257,28 @@ pub(super) async fn handle_trace_records(
     Path(run_id): Path<String>,
     Query(query): Query<TraceRecordsQuery>,
 ) -> Json<Vec<crate::trace::TraceRecord>> {
-    Json(crate::trace::get_records(
-        &run_id,
-        &crate::trace::RecordQuery {
-            actor: query.actor,
-            name: query.name,
-            status: query.status,
-            turn_id: query.turn_id,
-            iteration: query.iteration,
-        },
-    ))
+    let record_query = crate::trace::RecordQuery {
+        actor: query.actor,
+        name: query.name,
+        status: query.status,
+        turn_id: query.turn_id,
+        iteration: query.iteration,
+    };
+    Json(run_trace_query(move || crate::trace::get_records(&run_id, &record_query)).await)
 }
 
 #[cfg(feature = "acp")]
 pub(super) async fn handle_trace_tree(
     Path(run_id): Path<String>,
 ) -> Json<Vec<crate::trace::TraceTreeNode>> {
-    Json(crate::trace::get_tree(&run_id))
+    Json(run_trace_query(move || crate::trace::get_tree(&run_id)).await)
 }
 
 #[cfg(feature = "acp")]
 pub(super) async fn handle_trace_artifacts(
     Path(run_id): Path<String>,
 ) -> Json<crate::trace::TraceArtifacts> {
-    Json(crate::trace::get_artifacts(&run_id))
+    Json(run_trace_query(move || crate::trace::get_artifacts(&run_id)).await)
 }
 
 #[cfg(feature = "acp")]

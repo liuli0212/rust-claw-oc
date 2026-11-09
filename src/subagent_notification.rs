@@ -65,7 +65,9 @@ impl ExecutionExtension for SubagentNotificationExtension {
     }
 
     async fn before_prompt_build(&self, mut draft: PromptDraft) -> PromptDraft {
-        draft.execution_notices = self.pending_notice.write().await.take();
+        if let Some(notice) = self.pending_notice.write().await.take() {
+            draft.append_execution_notice(notice);
+        }
         draft
     }
 

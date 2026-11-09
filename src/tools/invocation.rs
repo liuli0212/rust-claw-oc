@@ -98,12 +98,22 @@ impl ToolExecutionOutcome {
 
 #[derive(Debug)]
 pub(crate) struct ToolExecutionRequest {
+    pub(crate) call_id: Option<String>,
     pub(crate) tool_name: String,
     pub(crate) args: Value,
     pub(crate) origin: ToolCallOrigin,
     pub(crate) timeout: Duration,
     pub(crate) trace_ctx: Option<TraceContext>,
     pub(crate) context_parent_span_id: Option<String>,
+}
+
+#[derive(Clone)]
+pub(crate) struct CodeModeExecutorContext {
+    pub(crate) service: crate::code_mode::service::CodeModeService,
+    pub(crate) trace_bus: Arc<crate::trace::TraceBus>,
+    pub(crate) provider: String,
+    pub(crate) model: String,
+    pub(crate) output: Arc<dyn crate::core::AgentOutput>,
 }
 
 #[derive(Debug, Clone)]
@@ -149,6 +159,7 @@ pub(crate) struct UnifiedToolExecutorConfig {
     pub(crate) is_autopilot: bool,
     pub(crate) todos_path: PathBuf,
     pub(crate) execution_guard_state: Arc<Mutex<ExecutionGuardState>>,
+    pub(crate) code_mode: Option<CodeModeExecutorContext>,
 }
 
 #[derive(Clone)]
@@ -166,6 +177,7 @@ pub(crate) struct UnifiedToolExecutor {
     is_autopilot: bool,
     todos_path: PathBuf,
     execution_guard_state: Arc<Mutex<ExecutionGuardState>>,
+    code_mode: Option<CodeModeExecutorContext>,
 }
 
 impl UnifiedToolExecutor {
@@ -182,6 +194,7 @@ impl UnifiedToolExecutor {
             is_autopilot: config.is_autopilot,
             todos_path: config.todos_path,
             execution_guard_state: config.execution_guard_state,
+            code_mode: config.code_mode,
         }
     }
 
@@ -279,6 +292,57 @@ impl UnifiedToolExecutor {
 
         if let Some(reason) = self.autopilot_denial_for_call(&request.tool_name, &request.args) {
             return ToolExecutionOutcome::error(reason);
+        }
+
+        if matches!(request.origin, ToolCallOrigin::TopLevel)
+            && matches!(request.tool_name.as_str(), "exec" | "wait")
+        {
+            if let Some(code_mode) = &self.code_mode {
+                let call = crate::context::FunctionCall {
+                    name: request.tool_name.clone(),
+                    args: request.args.clone(),
+                    id: request.call_id.clone(),
+                };
+                let mut exec_outcome = crate::code_mode::entry::dispatch_tool_call(
+                    &call,
+                    crate::code_mode::entry::CodeModeDispatchConfig {
+                        current_tools: self.current_tools.clone(),
+                        extensions: self.extensions.clone(),
+                        service: code_mode.service.clone(),
+                        session_id: self.session_id.clone(),
+                        reply_to: self.reply_to.clone(),
+                        remaining_steps: self.remaining_steps(),
+                        session_deadline: self.session_deadline,
+                        iteration_trace_ctx: request.trace_ctx.clone(),
+                        parent_span_id: request.context_parent_span_id.clone(),
+                        trace_bus: code_mode.trace_bus.clone(),
+                        provider: code_mode.provider.clone(),
+                        model: code_mode.model.clone(),
+                        cancel_token: self.cancel_token.clone(),
+                        output: code_mode.output.clone(),
+                        is_autopilot: self.is_autopilot,
+                        todos_path: self.todos_path.clone(),
+                        execution_guard_state: self.execution_guard_state.clone(),
+                    },
+                )
+                .await;
+                if let Some(signal) = self.record_action_outcome(
+                    &request.tool_name,
+                    &request.args,
+                    exec_outcome.is_error,
+                ) {
+                    exec_outcome.result = signal.message().to_string();
+                    exec_outcome.is_error = true;
+                    exec_outcome.guard_signal = Some(signal);
+                }
+                return ToolExecutionOutcome {
+                    result: exec_outcome.result,
+                    is_error: exec_outcome.is_error,
+                    stopped: exec_outcome.stopped,
+                    timed_out: false,
+                    guard_signal: exec_outcome.guard_signal,
+                };
+            }
         }
 
         if !self.step_budget.try_consume() {

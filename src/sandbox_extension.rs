@@ -40,12 +40,7 @@ impl ExecutionExtension for SandboxExtension {
                 "<environment_constraints>\n{}\n</environment_constraints>",
                 summary
             );
-            // Append to execution_notices so it's included in the system prompt
-            if let Some(existing) = &draft.execution_notices {
-                draft.execution_notices = Some(format!("{}\n\n{}", existing, sandbox_notice));
-            } else {
-                draft.execution_notices = Some(sandbox_notice);
-            }
+            draft.append_execution_notice(sandbox_notice);
         }
         draft
     }

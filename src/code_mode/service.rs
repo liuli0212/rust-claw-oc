@@ -914,6 +914,7 @@ mod tests {
                 execution_guard_state: Arc::new(std::sync::Mutex::new(
                     crate::core::ExecutionGuardState::default(),
                 )),
+                code_mode: None,
             },
         );
         crate::code_mode::host::create_executor_host_builder(

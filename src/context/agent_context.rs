@@ -15,11 +15,9 @@ pub struct AgentContext {
     pub(crate) retrieved_memory_sources: Vec<String>,
     pub last_snapshot: Option<ContextSnapshot>,
     pub active_evidence: Vec<crate::evidence::Evidence>,
-    /// Injected by SkillRuntime via before_prompt_build hook.
-    pub skill_contract: Option<String>,
-    pub skill_instructions: Option<String>,
-    pub skill_state_summary: Option<String>,
-    pub execution_notices: Option<String>,
+    /// Generic prompt sections injected by registered `ExecutionExtension`s
+    /// via the `before_prompt_build` lifecycle hook.
+    pub extension_sections: Vec<crate::core::extensions::ExtensionPromptSection>,
 }
 
 impl Default for AgentContext {
@@ -67,14 +65,11 @@ impl AgentContext {
             retrieved_memory_sources: Vec::new(),
             last_snapshot: None,
             active_evidence: Vec::new(),
-            skill_contract: None,
-            skill_instructions: None,
-            skill_state_summary: None,
-            execution_notices: None,
+            extension_sections: Vec::new(),
         }
     }
 
-    pub(crate) fn get_bpe() -> tiktoken_rs::CoreBPE {
+    pub(crate) fn get_bpe() -> &'static tiktoken_rs::CoreBPE {
         token::get_bpe()
     }
 
@@ -243,6 +238,15 @@ mod tests {
             payload.last().unwrap().parts[0].text.as_ref().unwrap(),
             "Short message"
         );
+    }
+
+    #[test]
+    fn detailed_stats_include_task_planning_section() {
+        let ctx = AgentContext::new();
+        let stats = ctx.get_detailed_stats(None);
+
+        assert!(stats.system_task_plan > 0);
+        assert!(stats.total >= stats.system_task_plan);
     }
 
     #[test]

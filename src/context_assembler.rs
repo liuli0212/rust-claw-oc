@@ -46,17 +46,14 @@ impl ContextAssembler {
         Self { budget }
     }
 
-    /// Primary entry point for constructing a deterministic cache-aware prompt.
+    /// Assembles the system prompt using generic `ExtensionPromptSection`s.
     #[allow(clippy::too_many_arguments)]
-    pub fn assemble_prompt(
+    pub fn assemble_prompt_with_sections(
         &self,
         system_static: &str,
         tool_schemas: &str,
         durable_memory: Option<&str>,
-        skill_contract: Option<&str>,
-        skill_instructions: Option<&str>,
-        skill_state_summary: Option<&str>,
-        execution_notices: Option<&str>,
+        extension_sections: &[crate::core::extensions::ExtensionPromptSection],
         task_state: &TaskStateSnapshot,
         mut active_evidence: Vec<Evidence>,
         transcript_tail: Vec<String>,
@@ -131,63 +128,17 @@ impl ContextAssembler {
             }
         }
 
-        // Layer 2.1: Runtime execution notices
-        // Elevated priority because it dictates tool usage rules (e.g. Code Mode syntax)
-        if let Some(execution_notices) = execution_notices {
-            if !execution_notices.trim().is_empty() {
+        // Layers 2..5: Extension-contributed sections (ExecutionNotices, SkillContract, etc.)
+        for section in extension_sections {
+            if !section.content.trim().is_empty() {
                 candidates.push(PromptCandidate {
-                    id: "execution_notices".to_string(),
-                    kind: CandidateKind::ExecutionNotices,
-                    priority_score: 850.0,
-                    token_cost: Self::est_tokens(execution_notices),
-                    layer: 2,
+                    id: section.id.clone(),
+                    kind: section.kind.clone(),
+                    priority_score: section.priority_score,
+                    token_cost: Self::est_tokens(&section.content),
+                    layer: section.layer,
                     required: false,
-                    content: format!("--- [EXECUTION NOTICES] ---\n{execution_notices}"),
-                });
-            }
-        }
-
-        // Layer 2.5: Active skill contract
-        if let Some(contract) = skill_contract {
-            if !contract.trim().is_empty() {
-                candidates.push(PromptCandidate {
-                    id: "skill_contract".to_string(),
-                    kind: CandidateKind::SkillContract,
-                    priority_score: 650.0,
-                    token_cost: Self::est_tokens(contract),
-                    layer: 3,
-                    required: false,
-                    content: format!("--- [ACTIVE SKILL CONTRACT] ---\n{contract}"),
-                });
-            }
-        }
-
-        // Layer 2.6: Active skill instructions
-        if let Some(instructions) = skill_instructions {
-            if !instructions.trim().is_empty() {
-                candidates.push(PromptCandidate {
-                    id: "skill_instructions".to_string(),
-                    kind: CandidateKind::SkillInstructions,
-                    priority_score: 625.0,
-                    token_cost: Self::est_tokens(instructions),
-                    layer: 4,
-                    required: false,
-                    content: format!("--- [ACTIVE SKILL INSTRUCTIONS] ---\n{instructions}"),
-                });
-            }
-        }
-
-        // Layer 2.7: Active skill state summary
-        if let Some(skill_state_summary) = skill_state_summary {
-            if !skill_state_summary.trim().is_empty() {
-                candidates.push(PromptCandidate {
-                    id: "skill_state_summary".to_string(),
-                    kind: CandidateKind::SkillStateSummary,
-                    priority_score: 600.0,
-                    token_cost: Self::est_tokens(skill_state_summary),
-                    layer: 5,
-                    required: false,
-                    content: format!("--- [ACTIVE SKILL STATE] ---\n{skill_state_summary}"),
+                    content: section.content.clone(),
                 });
             }
         }
@@ -335,14 +286,11 @@ mod tests {
 
         let state = TaskStateSnapshot::empty();
 
-        let (prompt, report) = assembler.assemble_prompt(
+        let (prompt, report) = assembler.assemble_prompt_with_sections(
             "System Instructions",
             "Tool Schema",
             None,
-            None,
-            None,
-            None,
-            None,
+            &[],
             &state,
             active_evidence,
             vec!["Turn 1".into(), "Turn 2".into()],
@@ -374,14 +322,19 @@ mod tests {
             "Evidence content".into(),
         );
 
-        let (prompt, _) = assembler.assemble_prompt(
+        let extension_sections = crate::core::extensions::PromptDraft {
+            skill_contract: Some("SKILL CONTRACT".into()),
+            skill_instructions: Some("SKILL INSTRUCTIONS".into()),
+            skill_state_summary: Some("SKILL STATE".into()),
+            execution_notices: Some("EXECUTION NOTICE".into()),
+            custom_sections: Vec::new(),
+        }
+        .into_sections();
+        let (prompt, _) = assembler.assemble_prompt_with_sections(
             "SYS",
             "TOOLS",
             Some("DURABLE MEMORY"),
-            Some("SKILL CONTRACT"),
-            Some("SKILL INSTRUCTIONS"),
-            Some("SKILL STATE"),
-            Some("EXECUTION NOTICE"),
+            &extension_sections,
             &state,
             vec![ev1],
             vec!["LAST VOLATILE".into()],
@@ -413,14 +366,19 @@ mod tests {
         let assembler = ContextAssembler::new(35);
         let state = TaskStateSnapshot::empty();
 
-        let (prompt, report) = assembler.assemble_prompt(
+        let extension_sections = crate::core::extensions::PromptDraft {
+            skill_contract: Some("Long skill contract ".repeat(20)),
+            skill_instructions: Some("Long skill instructions ".repeat(20)),
+            skill_state_summary: Some("Long skill state ".repeat(20)),
+            execution_notices: Some("Long execution notice ".repeat(20)),
+            custom_sections: Vec::new(),
+        }
+        .into_sections();
+        let (prompt, report) = assembler.assemble_prompt_with_sections(
             "SYS",
             "",
             None,
-            Some(&"Long skill contract ".repeat(20)),
-            Some(&"Long skill instructions ".repeat(20)),
-            Some(&"Long skill state ".repeat(20)),
-            Some(&"Long execution notice ".repeat(20)),
+            &extension_sections,
             &state,
             Vec::new(),
             Vec::new(),

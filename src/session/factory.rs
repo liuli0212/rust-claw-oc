@@ -339,8 +339,6 @@ pub fn build_subagent_session(
         context.system_prompts.push(prompt);
     }
 
-    let (telemetry, _handle) = crate::telemetry::TelemetryExporter::new();
-    let telemetry = Arc::new(telemetry);
     let task_state_store = Arc::new(crate::task_state::TaskStateStore::new(&sub_session_id));
 
     let mut tools = filter_subagent_tools(
@@ -363,7 +361,6 @@ pub fn build_subagent_session(
         tools,
         context,
         collector.clone() as Arc<dyn crate::core::AgentOutput>,
-        telemetry,
         task_state_store,
     );
     agent_loop.set_initial_energy_budget(energy_budget.max(1));
@@ -415,8 +412,6 @@ pub fn build_agent_session(
     context.max_history_tokens = llm.context_window();
     let _ = context.load_transcript().map_err(|e| e.to_string())?;
 
-    let (telemetry, _telemetry_handle) = crate::telemetry::TelemetryExporter::new();
-    let telemetry = Arc::new(telemetry);
     let task_state_store = Arc::new(crate::task_state::TaskStateStore::new(session_id));
 
     let mut session_tools = tools;
@@ -436,7 +431,6 @@ pub fn build_agent_session(
         session_tools,
         context,
         output,
-        telemetry,
         task_state_store,
     );
     agent_loop.set_code_mode_format(code_mode_format);

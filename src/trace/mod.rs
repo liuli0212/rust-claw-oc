@@ -3,9 +3,7 @@ mod model;
 mod query;
 mod sqlite;
 
-use std::sync::Arc;
-
-use once_cell::sync::Lazy;
+use std::sync::{Arc, LazyLock};
 
 pub use bus::{make_attrs, trace_ctx_from_seed, unix_ms_now, TraceBus, TraceSpanHandle};
 pub use model::{
@@ -18,7 +16,7 @@ pub use query::{
     list_runs, RecordQuery, RunQuery,
 };
 
-static TRACE_BUS: Lazy<Arc<TraceBus>> = Lazy::new(|| Arc::new(TraceBus::new()));
+static TRACE_BUS: LazyLock<Arc<TraceBus>> = LazyLock::new(|| Arc::new(TraceBus::new()));
 
 pub fn shared_bus() -> Arc<TraceBus> {
     TRACE_BUS.clone()

@@ -157,6 +157,7 @@ impl CellRuntimeHost for ExecutorCellRuntimeHost {
             );
             executor
                 .execute(ToolExecutionRequest {
+                    call_id: None,
                     tool_name: request.tool_name.clone(),
                     args: args.clone(),
                     origin: ToolCallOrigin::CodeModeNested,

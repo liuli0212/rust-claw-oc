@@ -38,6 +38,27 @@ pub fn format_context_details(ctx: &AgentContext) -> String {
         ));
     }
 
+    if stats.system_extensions > 0 {
+        details.push_str(&format!(
+            "  - Extensions:         {} tokens\n",
+            stats.system_extensions
+        ));
+    }
+
+    if stats.durable_memory > 0 {
+        details.push_str(&format!(
+            "  - Durable Memory:     {} tokens\n",
+            stats.durable_memory
+        ));
+    }
+
+    if stats.evidence > 0 {
+        details.push_str(&format!(
+            "  - Active Evidence:    {} tokens\n",
+            stats.evidence
+        ));
+    }
+
     details.push_str(&format!(
         "  - Project Context:    {} tokens\n",
         stats.system_project

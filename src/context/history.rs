@@ -26,10 +26,10 @@ pub struct ContextDiff {
 }
 
 pub(crate) fn dialogue_history_token_estimate(ctx: &AgentContext) -> usize {
-    let bpe = tiktoken_rs::cl100k_base().unwrap();
+    let bpe = AgentContext::get_bpe();
     ctx.dialogue_history
         .iter()
-        .map(|turn| AgentContext::turn_token_estimate(turn, &bpe))
+        .map(|turn| AgentContext::turn_token_estimate(turn, bpe))
         .sum()
 }
 
@@ -37,9 +37,9 @@ pub(crate) fn get_context_status(ctx: &AgentContext) -> (usize, usize, usize, us
     let bpe = AgentContext::get_bpe();
 
     let current_turn_tokens = if let Some(turn) = &ctx.current_turn {
-        AgentContext::turn_token_estimate(turn, &bpe)
+        AgentContext::turn_token_estimate(turn, bpe)
     } else if let Some(last) = ctx.dialogue_history.last() {
-        AgentContext::turn_token_estimate(last, &bpe)
+        AgentContext::turn_token_estimate(last, bpe)
     } else {
         0
     };
@@ -91,11 +91,11 @@ pub(crate) fn oldest_turns_for_compaction(
         return 0;
     }
 
-    let bpe = tiktoken_rs::cl100k_base().unwrap();
+    let bpe = AgentContext::get_bpe();
     let mut selected = 0;
     let mut tokens = 0;
     for turn in &ctx.dialogue_history {
-        tokens += AgentContext::turn_token_estimate(turn, &bpe);
+        tokens += AgentContext::turn_token_estimate(turn, bpe);
         selected += 1;
         if selected >= min_turns && tokens >= target_tokens {
             break;
@@ -524,13 +524,13 @@ pub(crate) fn prepare_turn_for_llm(mut turn: Turn) -> Turn {
 pub(crate) fn build_history_with_budget(
     ctx: &AgentContext,
 ) -> (Vec<super::model::Message>, usize, usize, usize) {
-    let bpe = tiktoken_rs::cl100k_base().unwrap();
+    let bpe = AgentContext::get_bpe();
     let prompt_text = ctx.build_system_prompt();
     let system_tokens = bpe.encode_with_special_tokens(&prompt_text).len();
     let current_turn_tokens = ctx
         .current_turn
         .as_ref()
-        .map(|turn| AgentContext::turn_token_estimate(turn, &bpe))
+        .map(|turn| AgentContext::turn_token_estimate(turn, bpe))
         .unwrap_or(0);
     let history_budget =
         effective_history_budget(ctx.max_history_tokens, system_tokens, current_turn_tokens);
@@ -541,7 +541,7 @@ pub(crate) fn build_history_with_token_budget(
     ctx: &AgentContext,
     history_budget: usize,
 ) -> (Vec<super::model::Message>, usize, usize, usize) {
-    let bpe = tiktoken_rs::cl100k_base().unwrap();
+    let bpe = AgentContext::get_bpe();
     let mut history_blocks: Vec<(usize, Vec<super::model::Message>)> = Vec::new();
     let mut current_tokens = 0;
     let mut turns_included = 0;
@@ -569,7 +569,7 @@ pub(crate) fn build_history_with_token_budget(
         let turn_tokens: usize = turn
             .messages
             .iter()
-            .map(|m| AgentContext::estimate_tokens(&bpe, m))
+            .map(|m| AgentContext::estimate_tokens(bpe, m))
             .sum();
 
         if current_tokens + turn_tokens > history_budget {

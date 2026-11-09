@@ -253,7 +253,6 @@ pub struct AgentLoop {
     tools: Vec<Arc<dyn Tool>>,
     pub context: AgentContext,
     output: Arc<dyn AgentOutput>,
-    telemetry: Arc<crate::telemetry::TelemetryExporter>,
     task_state_store: Arc<crate::task_state::TaskStateStore>,
     pub cancel_token: Arc<Notify>,
     pub cancelled: Arc<std::sync::atomic::AtomicBool>,
@@ -286,7 +285,6 @@ impl AgentLoop {
         tools: Vec<Arc<dyn Tool>>,
         context: AgentContext,
         output: Arc<dyn AgentOutput>,
-        telemetry: Arc<crate::telemetry::TelemetryExporter>,
         task_state_store: Arc<crate::task_state::TaskStateStore>,
     ) -> Self {
         Self {
@@ -296,7 +294,6 @@ impl AgentLoop {
             tools,
             context,
             output,
-            telemetry,
             task_state_store,
             cancel_token: Arc::new(Notify::new()),
             cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -850,12 +847,8 @@ impl AgentLoop {
 
         self.context.start_turn(turn_goal.clone());
 
-        let (mut state, mut c_ids) = self.initialize_task_state(&turn_goal);
+        let mut state = self.initialize_task_state(&turn_goal);
         self.begin_trace_run(&turn_goal, state.task_id.clone());
-        c_ids.run_id = self
-            .active_trace
-            .as_ref()
-            .map(|active| active.base_ctx.run_id.clone());
         self.record_trace_event(
             TraceActor::Context,
             "context_snapshot_taken",
@@ -865,7 +858,6 @@ impl AgentLoop {
             self.turn_span_id(),
             None,
         );
-        self.telemetry.start_span("agent_step", c_ids.clone());
 
         let output_clone = Arc::clone(&self.output);
         let _spinner_guard = ScopeGuard::new(move || {
@@ -1083,7 +1075,6 @@ impl AgentLoop {
                 }
                 self.output.flush().await;
                 self.context.end_turn();
-                self.telemetry.end_span("agent_step");
                 return Ok(RunExit::YieldedToUser);
             }
 

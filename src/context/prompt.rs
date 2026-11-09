@@ -4,12 +4,16 @@ use std::fs;
 use super::agent_context::AgentContext;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
 pub struct DetailedContextStats {
     pub system_static: usize,
     pub system_runtime: usize,
     pub system_custom: usize,
     pub system_project: usize,
     pub system_task_plan: usize,
+    pub system_extensions: usize,
+    pub durable_memory: usize,
+    pub evidence: usize,
     pub memory: usize,
     pub history: usize,
     pub current_turn: usize,
@@ -35,6 +39,7 @@ pub struct PromptReport {
 struct WorkspacePromptParts {
     project_context: String,
     durable_memory: Option<String>,
+    task_planning: Option<String>,
 }
 
 pub(crate) fn build_prompt_sections(ctx: &AgentContext) -> (String, DetailedContextStats) {
@@ -71,11 +76,24 @@ pub(crate) fn build_prompt_sections(ctx: &AgentContext) -> (String, DetailedCont
         }
     }
 
-    let workspace = build_workspace_prompt_parts(stats.system_task_plan == 0);
-    let project_context = workspace.project_context_with_inline_memory();
+    let workspace = build_workspace_prompt_parts(true);
+    if let Some(task_planning) = workspace.task_planning {
+        if let Some(section) = build_prompt_section("Task Planning", task_planning, 1_000) {
+            stats.system_task_plan = bpe.encode_with_special_tokens(&section).len();
+            sections.push(section);
+        }
+    }
+    let project_context = workspace.project_context;
     if let Some(section) = build_prompt_section("Project Context", project_context, 7_000) {
         stats.system_project = bpe.encode_with_special_tokens(&section).len();
         sections.push(section);
+    }
+
+    if let Some(memory) = workspace.durable_memory {
+        if let Some(section) = build_prompt_section("Workspace Memory", memory, 1_500) {
+            stats.durable_memory = bpe.encode_with_special_tokens(&section).len();
+            sections.push(section);
+        }
     }
 
     if let Some(memory) = &ctx.retrieved_memory {
@@ -95,6 +113,23 @@ pub(crate) fn get_detailed_stats(
 ) -> DetailedContextStats {
     let (_, mut stats) = build_prompt_sections(ctx);
     let bpe = AgentContext::get_bpe();
+
+    stats.system_extensions = ctx
+        .extension_sections
+        .iter()
+        .map(|section| bpe.encode_with_special_tokens(&section.content).len())
+        .sum();
+    stats.evidence = ctx
+        .active_evidence
+        .iter()
+        .map(|evidence| {
+            bpe.encode_with_special_tokens(&format!(
+                "--- EVIDENCE ({}) ---\n{}",
+                evidence.source_path, evidence.content
+            ))
+            .len()
+        })
+        .sum();
 
     let (_, history_tokens, _, truncated_chars) = ctx.build_history_with_budget();
     stats.history = history_tokens;
@@ -124,7 +159,7 @@ pub(crate) fn get_detailed_stats(
     }
 
     if let Some(last) = ctx.dialogue_history.last() {
-        stats.last_turn = AgentContext::turn_token_estimate(last, &bpe);
+        stats.last_turn = AgentContext::turn_token_estimate(last, bpe);
     }
 
     stats.total = stats.system_static
@@ -132,6 +167,9 @@ pub(crate) fn get_detailed_stats(
         + stats.system_custom
         + stats.system_project
         + stats.system_task_plan
+        + stats.system_extensions
+        + stats.durable_memory
+        + stats.evidence
         + stats.memory
         + stats.history
         + stats.current_turn;
@@ -155,11 +193,9 @@ fn build_prompt_section(title: &str, content: String, max_chars: usize) -> Optio
 
 fn build_workspace_prompt_parts(include_task_planning: bool) -> WorkspacePromptParts {
     let mut project_context = String::new();
-
-    if include_task_planning {
-        project_context.push_str("### Task Planning\n");
-        project_context.push_str("If the user request is complex (e.g. multi-step refactoring, new feature implementation), you MUST use the `task_plan` tool immediately to create a structured plan (action='add').\n\n");
-    }
+    let task_planning = include_task_planning.then(|| {
+        "If the user request is complex (e.g. multi-step refactoring, new feature implementation), you MUST use the `task_plan` tool immediately to create a structured plan (action='add').".to_string()
+    });
 
     if let Ok(content) = fs::read_to_string("AGENTS.md") {
         project_context.push_str("### AGENTS.md\n");
@@ -170,18 +206,7 @@ fn build_workspace_prompt_parts(include_task_planning: bool) -> WorkspacePromptP
     WorkspacePromptParts {
         project_context,
         durable_memory: fs::read_to_string("MEMORY.md").ok(),
-    }
-}
-
-impl WorkspacePromptParts {
-    fn project_context_with_inline_memory(&self) -> String {
-        let mut project_context = self.project_context.clone();
-        if let Some(content) = &self.durable_memory {
-            project_context.push_str("### MEMORY.md\n");
-            project_context.push_str(&AgentContext::truncate_chars(content, 1_500));
-            project_context.push_str("\n\n");
-        }
-        project_context
+        task_planning,
     }
 }
 
@@ -194,7 +219,7 @@ pub(crate) fn build_llm_payload(
     Option<super::model::Message>,
     PromptReport,
 ) {
-    let bpe = tiktoken_rs::cl100k_base().unwrap();
+    let bpe = AgentContext::get_bpe();
     let mut current_turn_messages = Vec::new();
     let mut current_turn_tokens = 0;
     if let Some(turn) = &ctx.current_turn {
@@ -210,20 +235,21 @@ pub(crate) fn build_llm_payload(
                     file_data: None,
                 }],
             };
-            current_turn_tokens += AgentContext::estimate_tokens(&bpe, &separator);
+            current_turn_tokens += AgentContext::estimate_tokens(bpe, &separator);
             current_turn_messages.push(separator);
 
             current_turn_tokens += sanitized_turn
                 .messages
                 .iter()
-                .map(|m| AgentContext::estimate_tokens(&bpe, m))
+                .map(|m| AgentContext::estimate_tokens(bpe, m))
                 .sum::<usize>();
             current_turn_messages.extend(sanitized_turn.messages);
         }
     }
 
-    let mut system_static = Vec::new();
-    system_static.push(ctx.system_prompts.join("\n\n"));
+    let identity_text = ctx.system_prompts.join("\n\n");
+    let system_static_tokens = bpe.encode_with_special_tokens(&identity_text).len();
+    let mut system_static = vec![identity_text];
 
     let mut runtime = format!(
         "OS: {}\nArchitecture: {}\n",
@@ -233,17 +259,26 @@ pub(crate) fn build_llm_payload(
     if let Ok(dir) = std::env::current_dir() {
         runtime.push_str(&format!("Current Directory: {}\n", dir.display()));
     }
-    system_static.push(format!("## Runtime Environment\n{}", runtime));
+    let runtime_section = format!("## Runtime Environment\n{}", runtime);
+    let system_runtime_tokens = bpe.encode_with_special_tokens(&runtime_section).len();
+    system_static.push(runtime_section);
 
+    let mut system_custom_tokens = 0;
     if let Ok(custom) = fs::read_to_string(".claw_prompt.md") {
-        system_static.push(format!("## Custom Instructions\n{}", custom));
+        let custom_section = format!("## Custom Instructions\n{}", custom);
+        system_custom_tokens = bpe.encode_with_special_tokens(&custom_section).len();
+        system_static.push(custom_section);
     }
 
     let workspace = build_workspace_prompt_parts(false);
-    system_static.push(format!("## Project Context\n{}", workspace.project_context));
+    let project_section = format!("## Project Context\n{}", workspace.project_context);
+    let system_project_tokens = bpe.encode_with_special_tokens(&project_section).len();
+    system_static.push(project_section);
 
     let mut active_evidence = ctx.active_evidence.clone();
+    let mut memory_tokens = 0;
     if let Some(mem) = &ctx.retrieved_memory {
+        memory_tokens = bpe.encode_with_special_tokens(mem).len();
         active_evidence.push(crate::evidence::Evidence::new(
             "legacy_rag".into(),
             "memory".into(),
@@ -261,14 +296,11 @@ pub(crate) fn build_llm_payload(
             ctx.max_history_tokens,
         ));
     let system_assembler = crate::context_assembler::ContextAssembler::new(system_budget);
-    let (assembled_system_text, report_data) = system_assembler.assemble_prompt(
+    let (assembled_system_text, report_data) = system_assembler.assemble_prompt_with_sections(
         &system_static.join("\n\n"),
         "",
         workspace.durable_memory.as_deref(),
-        ctx.skill_contract.as_deref(),
-        ctx.skill_instructions.as_deref(),
-        ctx.skill_state_summary.as_deref(),
-        ctx.execution_notices.as_deref(),
+        &ctx.extension_sections,
         task_state,
         active_evidence,
         Vec::new(),
@@ -292,10 +324,58 @@ pub(crate) fn build_llm_payload(
         system_prompt_tokens,
         current_turn_tokens,
     );
-    let (mut messages, history_tokens_used, history_turns_included, _) =
+    let (mut messages, history_tokens_used, history_turns_included, truncated_chars) =
         ctx.build_history_with_token_budget(history_budget);
     messages.extend(current_turn_messages);
     let retrieved_memory_snippets = ctx.retrieved_memory_sources.len();
+
+    let last_turn = ctx
+        .dialogue_history
+        .last()
+        .map(|last| AgentContext::turn_token_estimate(last, bpe))
+        .unwrap_or(0);
+    let total_prompt_tokens = history_tokens_used + current_turn_tokens + system_prompt_tokens;
+
+    let detailed_stats = DetailedContextStats {
+        system_static: system_static_tokens,
+        system_runtime: system_runtime_tokens,
+        system_custom: system_custom_tokens,
+        system_project: system_project_tokens,
+        system_task_plan: bpe
+            .encode_with_special_tokens(&format!("TASK STATE:\n{}", task_state.summary()))
+            .len(),
+        system_extensions: ctx
+            .extension_sections
+            .iter()
+            .map(|section| bpe.encode_with_special_tokens(&section.content).len())
+            .sum(),
+        durable_memory: workspace
+            .durable_memory
+            .as_ref()
+            .map(|memory| {
+                bpe.encode_with_special_tokens(&format!("WORKSPACE MEMORY:\n{memory}"))
+                    .len()
+            })
+            .unwrap_or(0),
+        evidence: ctx
+            .active_evidence
+            .iter()
+            .map(|evidence| {
+                bpe.encode_with_special_tokens(&format!(
+                    "--- EVIDENCE ({}) ---\n{}",
+                    evidence.source_path, evidence.content
+                ))
+                .len()
+            })
+            .sum(),
+        memory: memory_tokens,
+        history: history_tokens_used,
+        current_turn: current_turn_tokens,
+        last_turn,
+        total: total_prompt_tokens,
+        max: ctx.max_history_tokens,
+        truncated_chars,
+    };
 
     let report = PromptReport {
         max_history_tokens: ctx.max_history_tokens,
@@ -303,10 +383,10 @@ pub(crate) fn build_llm_payload(
         history_turns_included,
         current_turn_tokens,
         system_prompt_tokens,
-        total_prompt_tokens: history_tokens_used + current_turn_tokens + system_prompt_tokens,
+        total_prompt_tokens,
         retrieved_memory_snippets,
         retrieved_memory_sources: ctx.retrieved_memory_sources.clone(),
-        detailed_stats: ctx.get_detailed_stats(None),
+        detailed_stats,
     };
 
     (messages, Some(system_msg), report)

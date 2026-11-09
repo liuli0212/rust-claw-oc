@@ -1,4 +1,6 @@
-use super::protocol::{clean_schema, serialize_tool_envelope, EmptyArgs, Tool, ToolError};
+use super::protocol::{
+    clean_schema, serialize_tool_envelope, EmptyArgs, StructuredToolOutput, Tool, ToolError,
+};
 use async_trait::async_trait;
 use schemars::{schema_for, JsonSchema};
 use serde::{Deserialize, Serialize};
@@ -146,6 +148,7 @@ impl Tool for RagSearchTool {
         args: Value,
         _ctx: &crate::tools::protocol::ToolContext,
     ) -> Result<String, ToolError> {
+        let start = Instant::now();
         let parsed: RagSearchArgs =
             serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
 
@@ -157,13 +160,37 @@ impl Tool for RagSearchTool {
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
 
         if results.is_empty() {
-            return Ok(
+            return serialize_tool_envelope(
+                "search_knowledge_base",
+                true,
                 serde_json::json!({"status": "No relevant information found in the knowledge base."})
                     .to_string(),
+                None,
+                Some(start.elapsed().as_millis()),
+                false,
             );
         }
 
-        Ok(serde_json::to_string_pretty(&results).unwrap_or_else(|_| "[]".to_string()))
+        let sources: Vec<String> = results.iter().map(|ev| ev.source_path.clone()).collect();
+        let output = serde_json::to_string_pretty(&results).unwrap_or_else(|_| "[]".to_string());
+        StructuredToolOutput::new(
+            "search_knowledge_base",
+            true,
+            output,
+            None,
+            Some(start.elapsed().as_millis()),
+            false,
+        )
+        .with_evidence(
+            "memory",
+            sources.join(", "),
+            format!(
+                "RAG hybrid search '{}' ({} chunks)",
+                parsed.query,
+                results.len()
+            ),
+        )
+        .to_json_string()
     }
 }
 
@@ -202,6 +229,7 @@ impl Tool for RagInsertTool {
         args: Value,
         _ctx: &crate::tools::protocol::ToolContext,
     ) -> Result<String, ToolError> {
+        let start = Instant::now();
         let parsed: RagInsertArgs =
             serde_json::from_value(args).map_err(|e| ToolError::InvalidArguments(e.to_string()))?;
 
@@ -210,6 +238,13 @@ impl Tool for RagInsertTool {
             .await
             .map_err(|e| ToolError::ExecutionFailed(e.to_string()))?;
 
-        Ok("Knowledge successfully embedded and saved into long-term vector memory.".to_string())
+        serialize_tool_envelope(
+            "memorize_knowledge",
+            true,
+            "Knowledge successfully embedded and saved into long-term vector memory.".to_string(),
+            None,
+            Some(start.elapsed().as_millis()),
+            false,
+        )
     }
 }

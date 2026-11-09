@@ -316,13 +316,17 @@ impl SessionManager {
                     *llm_guard = Some(new_llm.clone());
                 }
                 {
-                    let tools = self.tools.read().unwrap().clone();
                     let mut runtime_guard = self.subagent_runtime.write().unwrap();
-                    *runtime_guard = Some(crate::subagent_runtime::SubagentRuntime::new(
-                        new_llm.clone(),
-                        tools,
-                        3,
-                    ));
+                    if let Some(existing_runtime) = runtime_guard.as_ref() {
+                        existing_runtime.update_llm(new_llm.clone());
+                    } else {
+                        let tools = self.tools.read().unwrap().clone();
+                        *runtime_guard = Some(crate::subagent_runtime::SubagentRuntime::new(
+                            new_llm.clone(),
+                            tools,
+                            3,
+                        ));
+                    }
                 }
 
                 let agent_mutex = {

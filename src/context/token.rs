@@ -1,10 +1,12 @@
 use super::model::{Message, Turn};
+use std::sync::LazyLock;
 use tiktoken_rs::CoreBPE;
 
-pub(crate) fn get_bpe() -> CoreBPE {
-    use once_cell::sync::Lazy;
-    static BPE: Lazy<CoreBPE> = Lazy::new(|| tiktoken_rs::cl100k_base().unwrap());
-    BPE.clone()
+static BPE: LazyLock<CoreBPE> =
+    LazyLock::new(|| tiktoken_rs::cl100k_base().expect("cl100k_base tokenizer should initialize"));
+
+pub(crate) fn get_bpe() -> &'static CoreBPE {
+    &BPE
 }
 
 pub(crate) fn estimate_tokens(bpe: &CoreBPE, msg: &Message) -> usize {
