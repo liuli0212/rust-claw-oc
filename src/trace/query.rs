@@ -588,11 +588,15 @@ mod tests {
         std::fs::write(path, format!("{body}\n")).unwrap();
     }
 
+    struct RecordContext<'a> {
+        run_id: &'a str,
+        session_id: &'a str,
+        parent_span_id: Option<&'a str>,
+        span_id: Option<&'a str>,
+    }
+
     fn record(
-        run_id: &str,
-        session_id: &str,
-        parent_span_id: Option<&str>,
-        span_id: Option<&str>,
+        ctx: RecordContext<'_>,
         kind: TraceKind,
         name: &str,
         actor: TraceActor,
@@ -602,11 +606,11 @@ mod tests {
         TraceRecord {
             schema_version: CURRENT_SCHEMA_VERSION,
             record_id: format!("rec_{name}_{ts_unix_ms}"),
-            trace_id: run_id.to_string(),
-            run_id: run_id.to_string(),
-            span_id: span_id.map(str::to_string),
-            parent_span_id: parent_span_id.map(str::to_string),
-            session_id: session_id.to_string(),
+            trace_id: ctx.run_id.to_string(),
+            run_id: ctx.run_id.to_string(),
+            span_id: ctx.span_id.map(str::to_string),
+            parent_span_id: ctx.parent_span_id.map(str::to_string),
+            session_id: ctx.session_id.to_string(),
             task_id: None,
             turn_id: None,
             iteration: None,
@@ -673,10 +677,7 @@ mod tests {
             &run_id,
             &[
                 record(
-                    &run_id,
-                    "sess_tree",
-                    None,
-                    Some("root"),
+                    RecordContext { run_id: &run_id, session_id: "sess_tree", parent_span_id: None, span_id: Some("root") },
                     TraceKind::SpanStart,
                     "run_started",
                     TraceActor::MainAgent,
@@ -684,10 +685,7 @@ mod tests {
                     1,
                 ),
                 record(
-                    &run_id,
-                    "sess_tree",
-                    Some("root"),
-                    Some("child"),
+                    RecordContext { run_id: &run_id, session_id: "sess_tree", parent_span_id: Some("root"), span_id: Some("child") },
                     TraceKind::SpanStart,
                     "iteration_started",
                     TraceActor::MainAgent,
@@ -695,10 +693,7 @@ mod tests {
                     2,
                 ),
                 record(
-                    &run_id,
-                    "sess_tree",
-                    Some("child"),
-                    Some("grandchild"),
+                    RecordContext { run_id: &run_id, session_id: "sess_tree", parent_span_id: Some("child"), span_id: Some("grandchild") },
                     TraceKind::SpanStart,
                     "tool_started",
                     TraceActor::Tool,
@@ -812,10 +807,7 @@ mod tests {
                     iteration: Some(1),
                     summary: Some("run".to_string()),
                     ..record(
-                        &run_id,
-                        "sess_overview",
-                        None,
-                        Some("run_span"),
+                        RecordContext { run_id: &run_id, session_id: "sess_overview", parent_span_id: None, span_id: Some("run_span") },
                         TraceKind::SpanStart,
                         "run_started",
                         TraceActor::MainAgent,
@@ -827,10 +819,7 @@ mod tests {
                     turn_id: Some("turn_a".to_string()),
                     iteration: Some(1),
                     ..record(
-                        &run_id,
-                        "sess_overview",
-                        Some("run_span"),
-                        Some("tool_span"),
+                        RecordContext { run_id: &run_id, session_id: "sess_overview", parent_span_id: Some("run_span"), span_id: Some("tool_span") },
                         TraceKind::SpanStart,
                         "tool_started",
                         TraceActor::Tool,
@@ -845,10 +834,7 @@ mod tests {
                     summary: Some("write_file".to_string()),
                     attrs: serde_json::json!({ "tool_name": "write_file" }),
                     ..record(
-                        &run_id,
-                        "sess_overview",
-                        Some("run_span"),
-                        Some("tool_span"),
+                        RecordContext { run_id: &run_id, session_id: "sess_overview", parent_span_id: Some("run_span"), span_id: Some("tool_span") },
                         TraceKind::SpanEnd,
                         "tool_finished",
                         TraceActor::Tool,
@@ -860,10 +846,7 @@ mod tests {
                     turn_id: Some("turn_a".to_string()),
                     iteration: Some(1),
                     ..record(
-                        &run_id,
-                        "sess_overview",
-                        Some("run_span"),
-                        None,
+                        RecordContext { run_id: &run_id, session_id: "sess_overview", parent_span_id: Some("run_span"), span_id: None },
                         TraceKind::Event,
                         "plan_updated",
                         TraceActor::Context,
@@ -875,10 +858,7 @@ mod tests {
                     turn_id: Some("turn_a".to_string()),
                     iteration: Some(1),
                     ..record(
-                        &run_id,
-                        "sess_overview",
-                        Some("run_span"),
-                        None,
+                        RecordContext { run_id: &run_id, session_id: "sess_overview", parent_span_id: Some("run_span"), span_id: None },
                         TraceKind::Event,
                         "context_compacted",
                         TraceActor::Context,
@@ -890,10 +870,7 @@ mod tests {
                     turn_id: Some("turn_a".to_string()),
                     iteration: Some(1),
                     ..record(
-                        &run_id,
-                        "sess_overview",
-                        Some("run_span"),
-                        None,
+                        RecordContext { run_id: &run_id, session_id: "sess_overview", parent_span_id: Some("run_span"), span_id: None },
                         TraceKind::Event,
                         "yielded_to_user",
                         TraceActor::MainAgent,
