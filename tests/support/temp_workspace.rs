@@ -1,6 +1,8 @@
+#![allow(dead_code)]
 use std::path::PathBuf;
 use tempfile::TempDir;
 
+#[allow(dead_code)]
 pub struct TempWorkspace {
     pub dir: TempDir,
 }

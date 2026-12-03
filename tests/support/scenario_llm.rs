@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use async_trait::async_trait;
 use rusty_claw::context::{FunctionCall, Message};
 use rusty_claw::llm_client::{LlmCapabilities, LlmClient, LlmError, StreamEvent};
@@ -7,6 +8,7 @@ use tokio::sync::mpsc;
 use tokio::sync::Mutex;
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub enum ScenarioEvent {
     Text(String),
     Thought(String),
