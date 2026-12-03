@@ -85,6 +85,7 @@ impl BashTool {
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tests {
     use super::*;
     use crate::tools::sandbox::{SandboxEnforcer, SandboxLevel, SandboxPolicy};
