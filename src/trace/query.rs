@@ -1,3 +1,4 @@
+#![allow(clippy::too_many_arguments)]
 use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
