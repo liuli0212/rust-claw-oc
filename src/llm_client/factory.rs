@@ -81,12 +81,13 @@ pub fn create_llm_client(
                     },
                 };
 
-                Ok(Arc::new(GeminiClient::new_with_platform_and_window(
+                Ok(Arc::new(GeminiClient::new_with_options(
                     api_key,
                     model_final,
                     context_window,
                     provider.to_string(),
                     platform,
+                    prov_config.base_url.clone(),
                 )))
             }
             _ => Err(format!("Unknown provider type '{}'", prov_config.type_name)),

@@ -77,6 +77,7 @@ pub struct GeminiClient {
     model_name: String,
     provider_name: String,
     platform: GeminiPlatform,
+    base_url: Option<String>,
     #[allow(dead_code)]
     function_declarations_cache: Mutex<Option<CachedFunctionDeclarations>>,
     cached_content: Mutex<Option<CachedContentInfo>>,
@@ -104,6 +105,7 @@ impl GeminiClient {
             model_name: model_str,
             provider_name,
             platform: GeminiPlatform::Gen,
+            base_url: None,
             function_declarations_cache: Mutex::new(None),
             cached_content: Mutex::new(None),
             context_window: 1_000_000,
@@ -117,19 +119,38 @@ impl GeminiClient {
         provider_name: String,
         platform: GeminiPlatform,
     ) -> Self {
+        Self::new_with_options(
+            api_key,
+            model_name,
+            context_window,
+            provider_name,
+            platform,
+            None,
+        )
+    }
+
+    pub fn new_with_options(
+        api_key: String,
+        model_name: Option<String>,
+        #[allow(dead_code)] context_window: usize,
+        provider_name: String,
+        platform: GeminiPlatform,
+        base_url: Option<String>,
+    ) -> Self {
         let model_str = model_name
             .clone()
             .unwrap_or_else(|| "gemini-3.1-pro-preview".to_string());
-        let base_url = match platform {
+        let client_base_url = base_url.as_deref().unwrap_or(match platform {
             GeminiPlatform::Gen => "https://generativelanguage.googleapis.com",
             GeminiPlatform::Vertex => "https://aiplatform.googleapis.com",
-        };
+        });
         Self {
             api_key,
-            client: create_standard_client(Some(base_url)),
+            client: create_standard_client(Some(client_base_url)),
             model_name: model_str,
             provider_name,
             platform,
+            base_url,
             function_declarations_cache: Mutex::new(None),
             cached_content: Mutex::new(None),
             context_window,
@@ -204,6 +225,7 @@ impl LlmClient for GeminiClient {
         let api_key = self.api_key.clone();
         let model_name = self.model_name.clone();
         let platform = self.platform;
+        let base_url = self.base_url.clone();
 
         tokio::spawn(
             async move {
@@ -224,7 +246,12 @@ impl LlmClient for GeminiClient {
                     cached_content: cached_content_id,
                 };
 
-                let url = gemini_context::request_url(platform, &model_name, true);
+                let url = gemini_context::request_url_with_base(
+                    platform,
+                    &model_name,
+                    true,
+                    base_url.as_deref(),
+                );
                 let body_json_string = gemini_context::request_body_json(platform, &req_body, None);
 
                 let resp = match gemini_context::stream_connect_with_retry(
@@ -355,9 +382,17 @@ pub(crate) struct VertexGeminiRequest {
     pub cached_content: Option<String>,
 }
 
+pub(crate) fn normalize_gemini_role(role: &str) -> String {
+    if role == "function" {
+        "user".to_string()
+    } else {
+        role.to_string()
+    }
+}
+
 pub(crate) fn to_vertex_message(msg: &Message) -> VertexMessage {
     VertexMessage {
-        role: msg.role.clone(),
+        role: normalize_gemini_role(&msg.role),
         parts: msg
             .parts
             .iter()
@@ -554,8 +589,100 @@ mod tests {
         };
 
         let vertex_function_msg = to_vertex_message(&function_msg);
+        assert_eq!(vertex_function_msg.role, "user");
         assert_eq!(vertex_function_msg.parts[0].thought_signature, None);
         assert!(vertex_function_msg.parts[0].function_call.is_none());
         assert!(vertex_function_msg.parts[0].function_response.is_some());
+    }
+
+    #[test]
+    fn test_gen_request_body_maps_function_role_to_user() {
+        let req = GeminiRequest {
+            contents: vec![
+                Message {
+                    role: "user".to_string(),
+                    parts: vec![Part {
+                        text: Some("hi".to_string()),
+                        function_call: None,
+                        function_response: None,
+                        thought_signature: None,
+                        file_data: None,
+                    }],
+                },
+                Message {
+                    role: "model".to_string(),
+                    parts: vec![Part {
+                        text: None,
+                        function_call: Some(FunctionCall {
+                            name: "execute_bash".to_string(),
+                            args: json!({"command": "echo hi"}),
+                            id: Some("call_1".to_string()),
+                        }),
+                        function_response: None,
+                        thought_signature: Some("sig_abc".to_string()),
+                        file_data: None,
+                    }],
+                },
+                Message {
+                    role: "function".to_string(),
+                    parts: vec![Part {
+                        text: None,
+                        function_call: None,
+                        function_response: Some(FunctionResponse {
+                            name: "execute_bash".to_string(),
+                            response: json!({"result": "hi"}),
+                            id: Some("call_1".to_string()),
+                        }),
+                        thought_signature: None,
+                        file_data: None,
+                    }],
+                },
+            ],
+            system_instruction: None,
+            tools: None,
+            tool_config: None,
+            generation_config: gemini_context::text_generation_config("gemini-helium"),
+            cached_content: None,
+        };
+
+        let body = gemini_context::request_body_json(GeminiPlatform::Gen, &req, None);
+        let parsed: Value = serde_json::from_str(&body).unwrap();
+        let contents = parsed["contents"].as_array().unwrap();
+        assert_eq!(contents[0]["role"], "user");
+        assert_eq!(contents[1]["role"], "model");
+        assert_eq!(contents[2]["role"], "user");
+        assert_eq!(
+            contents[2]["parts"][0]["functionResponse"]["name"],
+            "execute_bash"
+        );
+        assert_eq!(contents[2]["parts"][0]["functionResponse"]["id"], "call_1");
+        assert_eq!(req.contents[2].role, "function");
+        assert!(parsed["generationConfig"].get("temperature").is_none());
+        assert_eq!(parsed["generationConfig"]["maxOutputTokens"], 65536);
+    }
+
+    #[test]
+    fn test_request_url_with_base_override() {
+        let vertex_global = gemini_context::request_url_with_base(
+            GeminiPlatform::Vertex,
+            "gemini-helium",
+            true,
+            Some("https://aiplatform.googleapis.com/v1beta1/projects/12345/locations/global/"),
+        );
+        assert_eq!(
+            vertex_global,
+            "https://aiplatform.googleapis.com/v1beta1/projects/12345/locations/global/publishers/google/models/gemini-helium:streamGenerateContent?alt=sse"
+        );
+
+        let default_vertex = gemini_context::request_url_with_base(
+            GeminiPlatform::Vertex,
+            "gemini-helium",
+            true,
+            None,
+        );
+        assert_eq!(
+            default_vertex,
+            "https://aiplatform.googleapis.com/v1beta1/publishers/google/models/gemini-helium:streamGenerateContent?alt=sse"
+        );
     }
 }

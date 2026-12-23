@@ -7,7 +7,9 @@ context_window = 64000 # Optional: Override auto-detected window size
 [providers.gemini]
 type = "gemini"
 api_key_env = "GEMINI_API_KEY"
-model = "gemini-3.5-flash"
+model = "gemini-helium"
+platform = "vertex"
+base_url = "https://aiplatform.googleapis.com/v1beta1/projects/420499159326/locations/global"
 context_window = 1048576
 
 [providers.aliyun]

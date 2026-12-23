@@ -602,6 +602,8 @@ mod tests {
         assert_eq!(estimate_context_window("gemini-1.5-pro"), 1_000_000);
         assert_eq!(estimate_context_window("gemini-1.5-flash"), 1_000_000);
         assert_eq!(estimate_context_window("gemini-2.0-flash"), 1_000_000);
+        assert_eq!(estimate_context_window("gemini-4-hydrogen"), 1_000_000);
+        assert_eq!(estimate_context_window("gemini-helium"), 1_000_000);
         assert_eq!(estimate_context_window("gpt-4o"), 128_000);
         assert_eq!(estimate_context_window("gpt-4-turbo"), 128_000);
         assert_eq!(estimate_context_window("claude-3-5-sonnet"), 200_000);

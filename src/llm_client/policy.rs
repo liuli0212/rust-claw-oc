@@ -2,6 +2,8 @@ pub fn estimate_context_window(model: &str) -> usize {
     let m = model.to_lowercase();
     if m.contains("gemini-2")
         || m.contains("gemini-3")
+        || m.contains("gemini-4")
+        || m.contains("gemini-helium")
         || m.contains("1.5-pro")
         || m.contains("1.5-flash")
     {

@@ -1,7 +1,7 @@
 use super::gemini::{
-    capture_thought_signature, inline_schema_refs, normalize_schema_for_gemini,
-    parse_function_call_basic, to_vertex_message, CachedContentInfo, FunctionDeclaration,
-    GeminiRequest, GenerationConfig, ThinkingConfig, VertexGeminiRequest,
+    capture_thought_signature, inline_schema_refs, normalize_gemini_role,
+    normalize_schema_for_gemini, parse_function_call_basic, to_vertex_message, CachedContentInfo,
+    FunctionDeclaration, GeminiRequest, GenerationConfig, ThinkingConfig, VertexGeminiRequest,
 };
 use super::protocol::{GeminiPlatform, LlmError};
 use crate::context::{FileData, Message};
@@ -266,6 +266,14 @@ pub(crate) fn text_generation_config(model_name: &str) -> Option<GenerationConfi
             response_mime_type: None,
             response_schema: None,
         })
+    } else if model_name.contains("gemini-helium") {
+        Some(GenerationConfig {
+            temperature: None,
+            max_output_tokens: Some(65536),
+            thinking_config: None,
+            response_mime_type: None,
+            response_schema: None,
+        })
     } else {
         Some(GenerationConfig {
             temperature: Some(0.0),
@@ -275,6 +283,43 @@ pub(crate) fn text_generation_config(model_name: &str) -> Option<GenerationConfi
             response_schema: None,
         })
     }
+}
+
+pub(crate) fn request_url_with_base(
+    platform: GeminiPlatform,
+    model_name: &str,
+    streaming: bool,
+    base_url: Option<&str>,
+) -> String {
+    if let Some(base) = base_url
+        .map(|s| s.trim_end_matches('/'))
+        .filter(|s| !s.is_empty())
+    {
+        return match (platform, streaming) {
+            (GeminiPlatform::Gen, false) => {
+                format!("{}/models/{}:generateContent", base, model_name)
+            }
+            (GeminiPlatform::Gen, true) => {
+                format!(
+                    "{}/models/{}:streamGenerateContent?alt=sse",
+                    base, model_name
+                )
+            }
+            (GeminiPlatform::Vertex, false) => {
+                format!(
+                    "{}/publishers/google/models/{}:generateContent",
+                    base, model_name
+                )
+            }
+            (GeminiPlatform::Vertex, true) => {
+                format!(
+                    "{}/publishers/google/models/{}:streamGenerateContent?alt=sse",
+                    base, model_name
+                )
+            }
+        };
+    }
+    request_url(platform, model_name, streaming)
 }
 
 pub(crate) fn request_url(platform: GeminiPlatform, model_name: &str, streaming: bool) -> String {
@@ -312,13 +357,27 @@ pub(crate) fn to_vertex_request(
     }
 }
 
+fn normalize_gen_request(req_body: &GeminiRequest) -> GeminiRequest {
+    let mut normalized = req_body.clone();
+    for msg in &mut normalized.contents {
+        msg.role = normalize_gemini_role(&msg.role);
+    }
+    if let Some(ref mut sys) = normalized.system_instruction {
+        sys.role = normalize_gemini_role(&sys.role);
+    }
+    normalized
+}
+
 pub(crate) fn request_body_json(
     platform: GeminiPlatform,
     req_body: &GeminiRequest,
     vertex_cached_content: Option<String>,
 ) -> String {
     match platform {
-        GeminiPlatform::Gen => serde_json::to_string(req_body).unwrap_or_default(),
+        GeminiPlatform::Gen => {
+            let normalized = normalize_gen_request(req_body);
+            serde_json::to_string(&normalized).unwrap_or_default()
+        }
         GeminiPlatform::Vertex => {
             let vertex_req = to_vertex_request(req_body, vertex_cached_content);
             serde_json::to_string(&vertex_req).unwrap_or_default()
@@ -337,11 +396,12 @@ pub(crate) async fn send_generate_request(
 ) -> Result<reqwest::Response, reqwest::Error> {
     match platform {
         GeminiPlatform::Gen => {
+            let normalized = normalize_gen_request(req_body);
             client
                 .post(url)
                 .header(CONTENT_TYPE, "application/json")
                 .header("x-goog-api-key", api_key)
-                .json(req_body)
+                .json(&normalized)
                 .send()
                 .await
         }
